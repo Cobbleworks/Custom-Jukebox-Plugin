@@ -123,7 +123,7 @@ The browser shows the current folder in its title. The bottom row holds the cont
 | Next song | Skips to the next queued song |
 | Loop / Stop | Repeats the current song / stops playback and clears the queue |
 
-Clicking a song plays it, shift-clicking adds it to the queue, and clicking the playing song pauses it.
+Clicking a song plays it, shift-clicking adds it to the queue, and clicking the playing song pauses it. Players with `customjukebox.disc.create` can middle-click a song (creative mode) or press the drop key (`Q`) over it to take a custom record of it; this works in the sign editor too.
 
 ### **Jukebox Signs**
 
@@ -135,11 +135,11 @@ The sign stores its own configuration using Paper's persistent data container. `
 
 | Mode | Behavior |
 |------|----------|
-| `Toggle` | Plays while the sign is powered and stops when power is removed |
-| `Pulse` | Starts playback on a rising redstone edge |
+| `Toggle` | Starts playing when the sign becomes powered and stops when power is removed |
+| `Pulse` | Each rising redstone edge (power off → on) starts the song, or stops it if it is already playing |
 | `Ignore` | Ignores redstone and responds only through the GUI |
 
-A sign counts as powered when any block within `redstone.trigger-radius` blocks of it (a cube around the sign) is powered or is an active redstone component, such as a flipped lever, a pressed button or plate, or lit dust. With the default radius of `2`, a lever beside the sign, dust ending next to it, or a button on the far side of the wall it hangs on all work. Every sign in range of the same switch reacts, so one lever can start several signs. Set the radius to `0` to react only when the sign block itself is powered.
+A sign counts as powered when any block within `redstone.trigger-radius` blocks of it (a cube around the sign) is powered or is an active redstone component, such as a flipped lever, a pressed button or plate, or lit dust. With the default radius of `2`, a lever beside the sign, dust ending next to it, or a button on the far side of the wall it hangs on all work. Every sign in range of the same switch reacts, so one lever can start several signs. Set the radius to `0` to react only when the sign block itself is powered. Signs react to redstone events immediately and also re-check their power twice per second, so changes that fire no event nearby (pistons moving redstone blocks, long repeater chains) are still picked up.
 
 ### **Custom Records**
 

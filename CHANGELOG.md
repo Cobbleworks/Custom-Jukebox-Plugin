@@ -16,6 +16,7 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 - Added a live now-playing control with a progress bar, pause/resume, per-player volume, shuffle, and shift-click queueing to the song browser.
 - Added page indicators, a separate back button, folder titles, song counts on folders, an empty-library hint, and click sounds to the browser.
 - Added unsaved-change hints, redstone mode descriptions, and right-click to cycle backwards to the sign editor.
+- Players with `customjukebox.disc.create` can take a custom record of any song in the browser or sign editor by middle-clicking it (creative) or pressing the drop key over it.
 
 ### Changed
 
@@ -24,9 +25,14 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 - GUI items use non-italic coloured names and no longer show vanilla disc track names.
 - Jukebox signs show `[Jukebox]` in bold and summarize loop and redstone mode on the third line.
 - The sign editor opens in the folder of the sign's current song.
+- Pulse signs now toggle: each rising redstone edge starts the song, or stops it if it is already playing.
+- Toggle signs start once when power turns on instead of restarting a finished song on any nearby redstone activity.
 - Players without sign permission see which song a sign plays instead of an error.
 
 ### Fixed
+
+- Toggle signs reliably stop when their power is removed. Power changes from switches up to two blocks outside the trigger radius, or that fire no redstone event near the sign, were missed, so the song kept playing.
+- Saving a sign applies its redstone mode immediately, so a sign switched to Toggle while powered starts playing.
 
 - Personal playback stops when a player quits; looping songs previously kept a playback slot.
 - The action bar keeps showing the song while playback is paused.

@@ -41,7 +41,10 @@ public final class SignManager {
     private final NamespacedKey redstoneKey;
     private final File indexFile;
     private final Set<BlockKey> index = new LinkedHashSet<>();
+    /** Last observed power per sign; absent until the sign's power was first checked. */
     private final Map<BlockKey, Boolean> powered = new HashMap<>();
+    /** Interval of the fallback power check for changes that fired no nearby redstone event. */
+    private static final long POWER_CHECK_TICKS = 10L;
 
     public SignManager(CustomJukeboxPlugin plugin) {
         this.plugin = plugin;
@@ -49,6 +52,7 @@ public final class SignManager {
         loopKey = key("loop"); redstoneKey = key("redstone");
         indexFile = new File(plugin.getDataFolder(), "signs.yml");
         loadIndex();
+        plugin.getServer().getScheduler().runTaskTimer(plugin, this::refreshPower, POWER_CHECK_TICKS, POWER_CHECK_TICKS);
     }
 
     private NamespacedKey key(String value) { return new NamespacedKey(plugin, value); }
@@ -68,6 +72,10 @@ public final class SignManager {
     }
 
     public void write(Sign sign, SignConfig config, boolean rewriteText) {
+        // A new redstone mode starts from a fresh power state, so a powered Toggle sign starts playing.
+        if (read(sign).map(SignConfig::redstoneMode).orElse(null) != config.redstoneMode()) {
+            powered.remove(BlockKey.of(sign.getLocation()));
+        }
         PersistentDataContainer pdc = sign.getPersistentDataContainer();
         pdc.set(markerKey, PersistentDataType.BYTE, (byte) 1);
         pdc.set(songKey, PersistentDataType.STRING, config.songId() == null ? "" : config.songId());
@@ -109,18 +117,47 @@ public final class SignManager {
     public void stop(Sign sign) { plugin.playback().stop(BlockKey.of(sign.getLocation()).sourceKey()); }
     public boolean isPlaying(Sign sign) { return plugin.playback().isActive(BlockKey.of(sign.getLocation()).sourceKey()); }
 
+    /**
+     * Re-reads the redstone power around {@code sign} and reacts to a change since the last check.
+     *
+     * <p>Toggle plays when power turns on and stops when it turns off. Pulse starts the song on a
+     * rising edge, or stops it when it is already playing. A sign seen for the first time (after
+     * a restart, chunk load or mode change) has no previous state: a powered Toggle sign starts,
+     * everything else only records the current state.
+     */
     public void handlePower(Sign sign) {
         SignConfig config = read(sign).orElse(null);
-        if (config == null || config.redstoneMode() == RedstoneMode.IGNORE) return;
         BlockKey key = BlockKey.of(sign.getLocation());
+        if (config == null || config.redstoneMode() == RedstoneMode.IGNORE) {
+            powered.remove(key);
+            return;
+        }
         boolean now = isPoweredNear(sign.getBlock(), plugin.settings().redstoneRadius());
-        boolean before = powered.getOrDefault(key, false);
-        powered.put(key, now);
-        if (config.redstoneMode() == RedstoneMode.TOGGLE) {
-            if (now && !isPlaying(sign)) play(sign);
-            else if (!now) stop(sign);
-        } else if (config.redstoneMode() == RedstoneMode.PULSE && now && !before) {
-            play(sign);
+        Boolean before = powered.put(key, now);
+        if (before != null && before == now) return;
+        switch (config.redstoneMode()) {
+            case TOGGLE -> {
+                if (now) { if (!isPlaying(sign)) play(sign); }
+                else if (before != null) stop(sign);
+            }
+            case PULSE -> {
+                if (!now || before == null) return;
+                if (isPlaying(sign)) stop(sign); else play(sign);
+            }
+            case IGNORE -> { }
+        }
+    }
+
+    /**
+     * Re-checks every loaded redstone sign. Events only cover power changes near the switch that
+     * caused them; this catches the rest, such as pistons moving redstone blocks or delayed
+     * repeater chains, so a Toggle sign never keeps playing after its power is gone.
+     */
+    private void refreshPower() {
+        for (BlockKey key : List.copyOf(index)) {
+            World world = plugin.getServer().getWorld(key.world());
+            if (world == null || !world.isChunkLoaded(key.x() >> 4, key.z() >> 4)) continue;
+            if (world.getBlockAt(key.x(), key.y(), key.z()).getState(false) instanceof Sign sign) handlePower(sign);
         }
     }
 

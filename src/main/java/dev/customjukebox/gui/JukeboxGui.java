@@ -306,10 +306,12 @@ public final class JukeboxGui implements Listener {
             }
             lore.add(Component.empty());
             boolean marked;
+            Component discHint = canTakeDiscs() ? Text.plain("Middle-click or Q: take a record", HINT) : null;
             if (mode == Mode.SIGN) {
                 marked = song.id().equalsIgnoreCase(draft.songId());
                 lore.add(marked ? Text.plain("✔ Selected for this sign", NamedTextColor.GREEN)
                         : Text.plain("Click: select for this sign", HINT));
+                if (discHint != null) lore.add(discHint);
             } else {
                 marked = song.id().equals(renderedPlaying);
                 if (marked) {
@@ -319,6 +321,7 @@ public final class JukeboxGui implements Listener {
                     lore.add(Text.plain("Click: play", HINT));
                     lore.add(Text.plain("Shift-click: add to queue", HINT));
                 }
+                if (discHint != null) lore.add(discHint);
             }
             Component name = Text.plain(marked ? (mode == Mode.SIGN ? "✔ " : "♪ ") : "",
                     NamedTextColor.GREEN).append(Text.plain(song.displayTitle(), NamedTextColor.GOLD));
@@ -383,6 +386,10 @@ public final class JukeboxGui implements Listener {
         }
 
         private void clickSong(SongMetadata song, ClickType click) {
+            if (isDiscClick(click)) {
+                giveDisc(song);
+                return;
+            }
             if (mode == Mode.SIGN) {
                 draft = draft.withSong(song.id());
                 return;
@@ -397,6 +404,15 @@ public final class JukeboxGui implements Listener {
             } else if (!playback.playPersonal(player, song)) {
                 Text.error(player, "Could not start playback. The server's playback limit may be reached.");
             }
+        }
+
+        private boolean canTakeDiscs() { return player.hasPermission("customjukebox.disc.create"); }
+
+        private void giveDisc(SongMetadata song) {
+            if (!canTakeDiscs()) return;
+            var leftovers = player.getInventory().addItem(plugin.discs().createDisc(song, 1));
+            leftovers.values().forEach(item -> player.getWorld().dropItemNaturally(player.getLocation(), item));
+            Text.success(player, "You received a record: ", song.displayTitle());
         }
 
         private boolean clickSign(int slot, ClickType click) {
@@ -420,6 +436,7 @@ public final class JukeboxGui implements Listener {
                     if (sign == null) signGone();
                     else {
                         plugin.signs().write(sign, draft, true);
+                        plugin.signs().handlePower(sign);
                         Text.success(player, "Jukebox sign saved.");
                     }
                     player.closeInventory();
@@ -480,9 +497,17 @@ public final class JukeboxGui implements Listener {
     private static String describe(RedstoneMode mode) {
         return switch (mode) {
             case TOGGLE -> "plays while powered";
-            case PULSE -> "starts on each pulse";
+            case PULSE -> "each pulse starts or stops";
             case IGNORE -> "no redstone";
         };
+    }
+
+    /**
+     * Middle-click only reaches the server in creative mode, so the drop key, which works in
+     * every game mode, takes a record as well.
+     */
+    private static boolean isDiscClick(ClickType click) {
+        return click == ClickType.MIDDLE || click == ClickType.DROP || click == ClickType.CONTROL_DROP;
     }
 
     private static RedstoneMode previous(RedstoneMode mode) {
