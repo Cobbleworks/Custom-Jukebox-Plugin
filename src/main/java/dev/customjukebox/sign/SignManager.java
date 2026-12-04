@@ -6,16 +6,26 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Jukebox;
 import org.bukkit.block.Sign;
 import org.bukkit.block.TileState;
 import org.bukkit.block.data.AnaloguePowerable;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Lightable;
 import org.bukkit.block.data.Powerable;
+import org.bukkit.block.data.type.Comparator;
+import org.bukkit.block.data.type.Lectern;
+import org.bukkit.block.data.type.LightningRod;
+import org.bukkit.block.data.type.Observer;
+import org.bukkit.block.data.type.Repeater;
+import org.bukkit.block.data.type.Switch;
+import org.bukkit.block.data.type.TripwireHook;
 import org.bukkit.block.sign.Side;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -36,8 +46,8 @@ import java.util.Set;
 /**
  * Stores jukebox configuration on blocks and maintains the searchable location index.
  *
- * <p>Two kinds of blocks carry a configuration: jukebox signs, which react to redstone in a cube
- * around them, and physical jukeboxes, which ignore redstone and are played by right-clicking.
+ * <p>Two kinds of blocks carry a configuration: jukebox signs, which react to redstone power
+ * reaching them by vanilla rules (see {@link #isPowered}), and physical jukeboxes, which ignore redstone and are played by right-clicking.
  * A jukebox that holds a record plays the record instead; its configured song waits until the
  * record is removed.
  */
@@ -185,7 +195,7 @@ public final class SignManager {
             powered.remove(key);
             return;
         }
-        boolean now = powerSource(state) != null;
+        boolean now = isPowered(state);
         Boolean before = powered.put(key, now);
         if (before != null && before == now) return;
         switch (config.redstoneMode()) {
@@ -254,37 +264,55 @@ public final class SignManager {
     }
 
     /**
-     * Returns the block that currently counts as powering a sign, or null when it is unpowered:
-     * any powered block in the trigger cube around it.
+     * Whether {@code state} receives redstone power by vanilla rules: the sign position is treated
+     * like a redstone lamp, so it is powered by an adjacent power source (lever, button, plate,
+     * torch, dust or repeater pointing into it, redstone block) or by an adjacent powered solid
+     * block, such as the block it hangs on with a button on its far side. Power consumers nearby
+     * (rails, doors, lamps) and wiring that merely passes by do not count.
      */
-    public Block powerSource(TileState state) {
-        return poweredBlockNear(state.getBlock(), plugin.settings().redstoneRadius());
+    public boolean isPowered(TileState state) {
+        Block block = state.getBlock();
+        return block.isBlockPowered() || block.isBlockIndirectlyPowered();
     }
 
     /**
-     * Returns the first block in the cube around {@code center} that carries redstone power:
-     * powered or indirectly powered blocks, active levers/buttons/plates/repeaters, lit redstone
-     * dust, or powered redstone consumers such as doors and copper bulbs. Null when there is none.
-     * Blocks in unloaded chunks are skipped instead of being loaded.
+     * Returns the neighbouring block that most likely powers {@code state}, or null when it is
+     * unpowered or no neighbour can be identified. Only used to show players where a sign's power
+     * comes from; {@link #isPowered} decides whether the sign is powered.
+     *
+     * <p>A powered solid neighbour (such as the block the sign hangs on) is preferred because it
+     * always powers the sign. Active power sources next to the sign come second; for directional
+     * ones (dust, repeaters) the direction is not checked, so they are a best guess.
      */
-    static Block poweredBlockNear(Block center, int radius) {
-        World world = center.getWorld();
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                int x = center.getX() + dx, z = center.getZ() + dz;
-                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                for (int dy = -radius; dy <= radius; dy++) {
-                    int y = center.getY() + dy;
-                    if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
-                    Block block = world.getBlockAt(x, y, z);
-                    if (block.isBlockPowered() || block.isBlockIndirectlyPowered()) return block;
-                    BlockData data = block.getBlockData();
-                    if (data instanceof Powerable powerable && powerable.isPowered()) return block;
-                    if (data instanceof AnaloguePowerable analogue && analogue.getPower() > 0) return block;
-                }
-            }
+    public Block powerSource(TileState state) {
+        if (!isPowered(state)) return null;
+        Block block = state.getBlock();
+        Block emitter = null;
+        for (BlockFace face : NEIGHBOURS) {
+            Block neighbour = block.getRelative(face);
+            if (neighbour.getType().isOccluding() && neighbour.isBlockPowered()) return neighbour;
+            if (emitter == null && emitsPower(neighbour)) emitter = neighbour;
         }
-        return null;
+        return emitter;
+    }
+
+    private static final BlockFace[] NEIGHBOURS = {
+            BlockFace.DOWN, BlockFace.UP, BlockFace.NORTH, BlockFace.SOUTH, BlockFace.WEST, BlockFace.EAST };
+
+    /** Whether {@code block} is an active redstone power source; consumers such as rails or doors are not. */
+    private static boolean emitsPower(Block block) {
+        Material type = block.getType();
+        BlockData data = block.getBlockData();
+        if (type == Material.REDSTONE_BLOCK) return true;
+        if (type == Material.REDSTONE_TORCH || type == Material.REDSTONE_WALL_TORCH) {
+            return data instanceof Lightable torch && torch.isLit();
+        }
+        // Dust, weighted plates, daylight detectors, sculk sensors, target blocks.
+        if (data instanceof AnaloguePowerable analogue) return analogue.getPower() > 0;
+        boolean source = data instanceof Switch || data instanceof Repeater || data instanceof Comparator
+                || data instanceof Observer || data instanceof TripwireHook || data instanceof Lectern
+                || data instanceof LightningRod || type.name().endsWith("_PRESSURE_PLATE");
+        return source && data instanceof Powerable powerable && powerable.isPowered();
     }
 
     /**

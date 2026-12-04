@@ -19,7 +19,8 @@ Custom Jukebox indexes `.nbs` songs only when needed and presents them through a
 - **Jukebox signs:** Store the selected song, volume, looping, and redstone mode directly on a sign
 - **Configured jukeboxes:** Sneak-right-click a jukebox to give it a song; right-click plays and stops it, and its song floats above it
 - **Three redstone modes:** Toggle, pulse, or ignore external redstone power
-- **Area redstone triggers:** Levers, buttons, plates, and dust near a sign trigger it, so one switch can drive several signs
+- **Vanilla redstone rules:** A sign is powered like a redstone lamp, by a switch or dust next to it or through the block it is mounted on
+- **Scene music commands:** `/jukebox playfor` and `/jukebox stopfor` play background music for players or selectors from the console, command blocks, or NPCs
 - **Now-playing controls:** Progress bar, pause/resume, queue, shuffle, loop, and per-player volume in the browser
 - **Registered-sign index:** List configured signs and their locations with an admin command
 - **Lazy song loading:** Scan metadata without keeping every complete song in memory
@@ -103,7 +104,6 @@ The generated `config.yml` controls playback volume and source limits.
 | `volume.default` | Initial volume for a new jukebox sign | `3` |
 | `personal-default-volume` | Initial personal playback volume | `3` |
 | `max-active-sources` | Combined limit for sign, record, and personal playback sources | `20` |
-| `redstone.trigger-radius` | Blocks around a sign in which redstone activity triggers it (`0`-`8`) | `2` |
 | `log-invalid-songs` | Log malformed or unreadable `.nbs` files during scans | `true` |
 
 Values above `1` use Minecraft's extended audible radius behavior. A volume of `0` is silent.
@@ -149,9 +149,12 @@ A record in the jukebox has priority: inserting one stops the configured song, a
 | `Pulse` | Each rising redstone edge (power off → on) starts the song, or stops it if it is already playing |
 | `Ignore` | Ignores redstone and responds only through the GUI |
 
-A sign counts as powered when any block within `redstone.trigger-radius` blocks of it (a cube around the sign) is powered or is an active redstone component, such as a flipped lever, a pressed button or plate, or lit dust. With the default radius of `2`, a lever beside the sign, dust ending next to it, or a button on the far side of the wall it hangs on all work. Every sign in range of the same switch reacts, so one lever can start several signs. Set the radius to `0` to react only when the sign block itself is powered. Signs react to redstone events immediately and also re-check their power twice per second, so changes that fire no event nearby (pistons moving redstone blocks, long repeater chains) are still picked up.
+A sign follows vanilla redstone rules: it is powered exactly when a redstone lamp in its place would light. That covers:
 
-Because any powered block in the cube counts, an unrelated circuit nearby (another sign's lever, a redstone torch, a powered door or copper bulb, a daylight detector) keeps a sign powered: a `Toggle` sign then starts as soon as it is saved and does not react to its own lever. The redstone button in the editor shows whether the sign is powered right now and which block supplies the power. Move the other circuit away or lower `redstone.trigger-radius`.
+- a power source next to the sign: a lever, button, or pressure plate on an adjacent block face, a redstone torch, a redstone block, or dust or a repeater pointing into the sign
+- the block the sign is mounted on (behind a wall sign, below a standing sign, above a hanging sign) or any other adjacent solid block being powered, for example by a button on its far side, a lever on top, or dust running into it
+
+Redstone that merely passes nearby, and blocks that only use power (powered rails, doors, lamps, copper bulbs), do not affect a sign. To let one switch drive several signs, wire them to it as you would lamps. Signs react to redstone events immediately and also re-check their power twice per second, so changes that fire no event nearby (pistons moving redstone blocks, long repeater chains) are still picked up. The redstone button in the editor shows whether the sign is powered right now and which neighbouring block supplies the power.
 
 ### **Custom Records**
 
@@ -166,6 +169,8 @@ Insert the record into an ordinary jukebox to play the bound NBS song at the con
 | `/jukebox play` | Open the personal song browser and playback controls |
 | `/jukebox play <path or title>` | Start a song directly |
 | `/jukebox stop` | Stop personal playback |
+| `/jukebox playfor <player or selector> <path or title> [--loop]` | Play a song for other players as personal playback (follows them; uses their own volume). Works from the console, command blocks, and NPC plugins; accepts selectors such as `@a[tag=scene]`. `--loop` repeats it until stopped |
+| `/jukebox stopfor <player or selector>` | Stop other players' personal playback |
 | `/jukebox disc <player> <path or title>` | Create a persistent physical record for an indexed song |
 | `/jukebox reload` | Rescan the song library |
 | `/jukebox list-signs` | List jukebox signs and configured jukeboxes with their song; click an entry to prepare a teleport command |
@@ -175,6 +180,7 @@ Insert the record into an ordinary jukebox to play the bound NBS song at the con
 | Permission | Description | Default |
 |------------|-------------|---------|
 | `customjukebox.play` | Use personal playback | `true` |
+| `customjukebox.play.others` | Use `/jukebox playfor` and `/jukebox stopfor` | `op` |
 | `customjukebox.sign.place` | Create and configure jukebox signs | `op` |
 | `customjukebox.jukebox.configure` | Give a jukebox its own song | `op` |
 | `customjukebox.jukebox.use` | Play and stop a configured jukebox by right-clicking it | `true` |

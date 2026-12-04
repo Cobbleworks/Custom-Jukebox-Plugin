@@ -245,9 +245,9 @@ public final class JukeboxGui implements Listener {
                         current ? NamedTextColor.WHITE : NamedTextColor.DARK_GRAY));
             }
             lore.add(Component.empty());
-            int radius = plugin.settings().redstoneRadius();
-            lore.add(Text.plain(radius == 0 ? "Reacts when the sign itself is powered."
-                    : "Reacts to redstone within " + radius + (radius == 1 ? " block." : " blocks."), LABEL));
+            lore.add(Text.plain("Powered like a redstone lamp: by a lever, button,", LABEL));
+            lore.add(Text.plain("plate or dust next to it, or through the block", LABEL));
+            lore.add(Text.plain("it is mounted on.", LABEL));
             lore.add(powerLine());
             lore.add(Component.empty());
             lore.add(Text.plain("Left-click: next · Right-click: previous", HINT));
@@ -264,8 +264,7 @@ public final class JukeboxGui implements Listener {
             TileState target = currentTarget();
             Block source = target == null ? null : plugin.signs().powerSource(target);
             if (source == null) return Text.plain("Power now: off", LABEL);
-            String where = source.equals(target.getBlock()) ? "the sign itself"
-                    : name(source.getType()) + " at " + source.getX() + " " + source.getY() + " " + source.getZ();
+            String where = name(source.getType()) + " at " + source.getX() + " " + source.getY() + " " + source.getZ();
             return Text.plain("Power now: on, from " + where, NamedTextColor.GREEN);
         }
 

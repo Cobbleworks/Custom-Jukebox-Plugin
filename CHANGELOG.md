@@ -6,6 +6,7 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 
 ### Added
 
+- `/jukebox playfor <player|selector> <song> [--loop]` and `/jukebox stopfor <player|selector>` (`customjukebox.play.others`, op by default) play and stop background music for other players, for example from the console, command blocks, or NPCs in scenes. Vanilla selectors such as `@a[tag=scene]` work.
 - Configured jukeboxes: sneak-right-click a jukebox with an empty hand (`customjukebox.jukebox.configure`) to choose a song, volume, and loop. An empty-handed right-click plays or stops the song (`customjukebox.jukebox.use`); jukeboxes ignore redstone, and a record inside takes priority.
 - Configured jukebox songs show as a floating label above the jukebox to nearby players, with a green note while playing.
 - The sign editor's redstone button shows whether the sign is powered right now and which block supplies the power.
@@ -23,6 +24,7 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 
 ### Changed
 
+- Jukebox signs follow vanilla redstone rules: a sign is powered when a redstone lamp in its place would be, by a switch, torch, or dust next to it or through the block it is mounted on. Previously any powered block within a 5×5×5 cube counted, including powered rails, doors, and unrelated wiring, which triggered signs unintentionally. `redstone.trigger-radius` is no longer used; a warning is logged while it is still in `config.yml`.
 - Shared world-source playback now supports signs and physical jukebox blocks through the same source limit.
 - Plugin messages share a coloured prefix; `/jukebox help` and `/jukebox list-signs` entries are clickable.
 - GUI items use non-italic coloured names and no longer show vanilla disc track names.

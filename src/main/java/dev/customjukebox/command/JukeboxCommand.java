@@ -21,10 +21,15 @@ import org.bukkit.block.TileState;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
 public final class JukeboxCommand implements CommandExecutor, TabCompleter {
+    private static final String PLAY_OTHERS = "customjukebox.play.others";
+    private static final String LOOP_FLAG = "--loop";
+    private static final List<String> SELECTORS = List.of("@a", "@p", "@r", "@s");
+
     private final CustomJukeboxPlugin plugin;
 
     public JukeboxCommand(CustomJukeboxPlugin plugin) { this.plugin = plugin; }
@@ -35,6 +40,8 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         return switch (args[0].toLowerCase(Locale.ROOT)) {
             case "play" -> play(sender, args);
             case "stop" -> stop(sender);
+            case "playfor" -> playFor(sender, args);
+            case "stopfor" -> stopFor(sender, args);
             case "disc", "give-disc" -> disc(sender, args);
             case "reload" -> reload(sender);
             case "list-signs" -> listSigns(sender);
@@ -77,6 +84,85 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         plugin.playback().stopPersonal(player.getUniqueId());
         Text.info(player, "Playback stopped.");
         return true;
+    }
+
+    /**
+     * Plays a song as personal playback for other players, for example as background music of a
+     * scene started from the console, a command block or an NPC. Each target hears it on their
+     * own, following them, at their own volume. {@code --loop} repeats it until stopped.
+     */
+    private boolean playFor(CommandSender sender, String[] args) {
+        if (!sender.hasPermission(PLAY_OTHERS)) return denied(sender);
+        List<String> rest = new ArrayList<>(Arrays.asList(args).subList(1, args.length));
+        boolean loop = rest.removeIf(arg -> arg.equalsIgnoreCase(LOOP_FLAG));
+        if (rest.size() < 2) {
+            Text.error(sender, "Usage: /jukebox playfor <player|selector> <song> [--loop]");
+            return true;
+        }
+        List<Player> targets = targets(sender, rest.get(0));
+        if (targets == null) return true;
+        String query = String.join(" ", rest.subList(1, rest.size()));
+        SongMetadata song = plugin.library().find(query).orElse(null);
+        if (song == null) {
+            Text.error(sender, "No unique song matched '" + query + "'. Use its path if titles collide.");
+            return true;
+        }
+        int started = 0;
+        for (Player target : targets) {
+            // Set first, so the new playback is created with the requested loop setting.
+            plugin.playback().setPersonalLoop(target.getUniqueId(), loop);
+            if (plugin.playback().playPersonal(target, song)) started++;
+        }
+        if (started == 0) {
+            Text.error(sender, "Could not start playback. The server's playback limit may be reached.");
+        } else if (started < targets.size()) {
+            Text.error(sender, "Started " + song.displayTitle() + " for " + started + " of " + targets.size()
+                    + " players; the playback limit (max-active-sources) was reached.");
+        } else {
+            Text.success(sender, "Playing " + song.displayTitle() + (loop ? " on loop" : "") + " for ",
+                    describe(targets));
+        }
+        return true;
+    }
+
+    private boolean stopFor(CommandSender sender, String[] args) {
+        if (!sender.hasPermission(PLAY_OTHERS)) return denied(sender);
+        if (args.length != 2) {
+            Text.error(sender, "Usage: /jukebox stopfor <player|selector>");
+            return true;
+        }
+        List<Player> targets = targets(sender, args[1]);
+        if (targets == null) return true;
+        List<Player> stopped = new ArrayList<>();
+        for (Player target : targets) {
+            if (!plugin.playback().isPersonalActive(target.getUniqueId())) continue;
+            plugin.playback().stopPersonal(target.getUniqueId());
+            stopped.add(target);
+        }
+        if (stopped.isEmpty()) Text.info(sender, "Nothing was playing for ", args[1]);
+        else Text.success(sender, "Stopped playback for ", describe(stopped));
+        return true;
+    }
+
+    /** Resolves a player name or vanilla selector to online players; reports an error and returns null if none. */
+    private static List<Player> targets(CommandSender sender, String token) {
+        List<Player> players;
+        try {
+            players = Bukkit.selectEntities(sender, token).stream()
+                    .filter(Player.class::isInstance).map(Player.class::cast).toList();
+        } catch (IllegalArgumentException exception) {
+            Text.error(sender, "Invalid player or selector: ", token);
+            return null;
+        }
+        if (players.isEmpty()) {
+            Text.error(sender, "No online player matched ", token);
+            return null;
+        }
+        return players;
+    }
+
+    private static String describe(List<Player> players) {
+        return players.size() == 1 ? players.getFirst().getName() : players.size() + " players";
     }
 
     private boolean reload(CommandSender sender) {
@@ -162,6 +248,10 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         helpLine(sender, "/jukebox play", "Open the song browser");
         helpLine(sender, "/jukebox play <song>", "Play a song directly");
         helpLine(sender, "/jukebox stop", "Stop your music");
+        if (sender.hasPermission(PLAY_OTHERS)) {
+            helpLine(sender, "/jukebox playfor <player|selector> <song> [--loop]", "Play a song for other players");
+            helpLine(sender, "/jukebox stopfor <player|selector>", "Stop other players' music");
+        }
         if (sender.hasPermission("customjukebox.disc.create")) {
             helpLine(sender, "/jukebox disc <player> <song>", "Give a song-bound record");
         }
@@ -195,12 +285,28 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
             List<String> options = new ArrayList<>(List.of("play", "stop"));
+            if (sender.hasPermission(PLAY_OTHERS)) options.addAll(List.of("playfor", "stopfor"));
             if (sender.hasPermission("customjukebox.disc.create")) options.add("disc");
             if (sender.hasPermission("customjukebox.admin")) options.addAll(List.of("reload", "list-signs"));
             return prefix(options, args[0]);
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("play") && sender.hasPermission("customjukebox.play")) {
             return prefix(plugin.library().all().stream().map(SongMetadata::id).toList(), args[1]);
+        }
+        boolean others = (args[0].equalsIgnoreCase("playfor") || args[0].equalsIgnoreCase("stopfor"))
+                && sender.hasPermission(PLAY_OTHERS);
+        if (args.length == 2 && others) {
+            List<String> targets = new ArrayList<>(SELECTORS);
+            Bukkit.getOnlinePlayers().forEach(player -> targets.add(player.getName()));
+            return prefix(targets, args[1]);
+        }
+        if (args.length >= 3 && others && args[0].equalsIgnoreCase("playfor")) {
+            // Complete the flag as its own word, songs as the whole remaining text.
+            if (args.length > 3 && args[args.length - 1].startsWith("-")) {
+                return prefix(List.of(LOOP_FLAG), args[args.length - 1]);
+            }
+            String query = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
+            return prefix(plugin.library().all().stream().map(SongMetadata::id).toList(), query);
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("disc")
                 && sender.hasPermission("customjukebox.disc.create")) {

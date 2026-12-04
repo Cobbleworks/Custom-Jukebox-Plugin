@@ -60,6 +60,11 @@ public final class CustomJukeboxPlugin extends JavaPlugin {
     public void reloadSettings() {
         reloadConfig();
         settings = PluginSettings.from(getConfig());
+        if (getConfig().isSet(PluginSettings.LEGACY_REDSTONE_RADIUS)) {
+            getLogger().warning(PluginSettings.LEGACY_REDSTONE_RADIUS + " in config.yml is no longer used and can be"
+                    + " removed: jukebox signs now follow vanilla redstone rules and react only to power"
+                    + " reaching the sign or the block it is mounted on.");
+        }
     }
 
     public PluginSettings settings() { return settings; }

@@ -4,9 +4,9 @@ import org.bukkit.configuration.file.FileConfiguration;
 
 public record PluginSettings(int minVolume, int maxVolume, int defaultVolume,
                              int personalVolume, int maxActiveSources,
-                             int redstoneRadius, boolean logInvalidSongs) {
-    /** Upper bound for the redstone search cube; larger values get expensive on busy redstone. */
-    public static final int MAX_REDSTONE_RADIUS = 8;
+                             boolean logInvalidSongs) {
+    /** Removed in favour of vanilla redstone rules; still read only to warn about stale configs. */
+    public static final String LEGACY_REDSTONE_RADIUS = "redstone.trigger-radius";
 
     public static PluginSettings from(FileConfiguration config) {
         int min = Math.max(0, config.getInt("volume.min", 0));
@@ -15,7 +15,6 @@ public record PluginSettings(int minVolume, int maxVolume, int defaultVolume,
         int personal = clamp(config.getInt("personal-default-volume", def), min, max);
         return new PluginSettings(min, max, def, personal,
                 Math.max(1, config.getInt("max-active-sources", 20)),
-                clamp(config.getInt("redstone.trigger-radius", 2), 0, MAX_REDSTONE_RADIUS),
                 config.getBoolean("log-invalid-songs", true));
     }
 

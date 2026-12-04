@@ -9,11 +9,14 @@ depend: [NoteBlockAPI]
 commands:
   jukebox:
     description: Opens and controls Custom Jukebox
-    usage: /jukebox <play [song]|stop|disc <player> <song>|reload|list-signs>
+    usage: /jukebox <play [song]|stop|playfor <player|selector> <song> [--loop]|stopfor <player|selector>|disc <player> <song>|reload|list-signs>
 permissions:
   customjukebox.play:
     description: Use personal jukebox playback
     default: true
+  customjukebox.play.others:
+    description: Play and stop songs for other players with /jukebox playfor and /jukebox stopfor
+    default: op
   customjukebox.sign.place:
     description: Create and configure jukebox signs
     default: op

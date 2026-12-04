@@ -164,6 +164,13 @@ public final class PlaybackManager implements Listener {
         return state.loop;
     }
 
+    public void setPersonalLoop(UUID player, boolean loop) {
+        PersonalState state = state(player);
+        state.loop = loop;
+        Playback playback = active.get(personalKey(player));
+        if (playback != null) playback.loop = loop;
+    }
+
     public boolean personalLoop(UUID player) {
         PersonalState state = personal.get(player);
         return state != null && state.loop;

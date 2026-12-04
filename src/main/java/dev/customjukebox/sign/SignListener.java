@@ -147,10 +147,9 @@ public final class SignListener implements Listener {
      * tick, once per tick no matter how many events touched them.
      */
     private void queueNear(Block source) {
-        // A switch strongly powers the block it is attached to, which in turn powers its own
-        // neighbours, so a source up to two blocks outside the trigger cube can power a block in it.
-        int radius = plugin.settings().redstoneRadius() + 2;
-        List<TileState> nearby = plugin.signs().configuredNear(source, radius);
+        // A switch strongly powers the block it is attached to, which in turn powers the sign
+        // next to it, so a source can sit up to two blocks from the sign it affects.
+        List<TileState> nearby = plugin.signs().configuredNear(source, 2);
         if (nearby.isEmpty()) return;
         boolean schedule = pendingPower.isEmpty();
         for (TileState state : nearby) pendingPower.putIfAbsent(SignManager.BlockKey.of(state.getLocation()), state.getLocation());
