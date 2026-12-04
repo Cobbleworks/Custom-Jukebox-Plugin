@@ -25,6 +25,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -51,6 +52,8 @@ public final class SignManager {
     private final Set<BlockKey> index = new LinkedHashSet<>();
     /** Last observed power per sign; absent until the sign's power was first checked. */
     private final Map<BlockKey, Boolean> powered = new HashMap<>();
+    /** Looping songs stopped by a chunk unload; they start again when the chunk loads. */
+    private final Set<BlockKey> suspended = new HashSet<>();
     private final JukeboxLabels labels;
     /** Interval of the fallback power check for changes that fired no nearby redstone event. */
     private static final long POWER_CHECK_TICKS = 10L;
@@ -133,6 +136,7 @@ public final class SignManager {
         plugin.playback().stop(key.sourceKey());
         index.remove(key);
         powered.remove(key);
+        suspended.remove(key);
         labels.remove(key);
         saveIndex();
     }
@@ -281,6 +285,34 @@ public final class SignManager {
             }
         }
         return null;
+    }
+
+    /**
+     * Stops every configured song in an unloading chunk, so nothing keeps playing where no block
+     * is loaded. Looping songs are remembered and restarted by {@link #chunkLoaded}. Power is
+     * forgotten, so a still-powered Toggle sign starts again when its chunk loads.
+     */
+    public void chunkUnloaded(World world, int chunkX, int chunkZ) {
+        for (BlockKey key : index) {
+            if (!key.world().equals(world.getName()) || key.x() >> 4 != chunkX || key.z() >> 4 != chunkZ) continue;
+            powered.remove(key);
+            if (!plugin.playback().isActive(key.sourceKey())) continue;
+            plugin.playback().stop(key.sourceKey());
+            if (world.getBlockAt(key.x(), key.y(), key.z()).getState(false) instanceof TileState state && read(state)
+                    .filter(config -> config.loop() && config.redstoneMode() != RedstoneMode.TOGGLE).isPresent()) {
+                suspended.add(key);
+            }
+        }
+    }
+
+    /** Re-checks a configured block in a chunk that just loaded, resuming a song stopped by its unload. */
+    public void chunkLoaded(TileState state) {
+        track(state);
+        handlePower(state);
+        if (suspended.remove(BlockKey.of(state.getLocation())) && !isPlaying(state)
+                && read(state).filter(SignConfig::loop).isPresent()) {
+            play(state);
+        }
     }
 
     /** Re-registers a configured block that is missing from the index (e.g. after signs.yml was lost). */

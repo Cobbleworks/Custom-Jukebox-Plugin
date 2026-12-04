@@ -7,6 +7,7 @@ import dev.customjukebox.CustomJukeboxPlugin;
 import dev.customjukebox.song.SongMetadata;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
@@ -29,10 +30,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 /**
  * Enforces the source limit and owns personal and sign-backed NoteBlockAPI players.
+ *
+ * <p>Clients load note block sounds the first time they are played, so the first notes of an
+ * instrument would arrive late and sound choppy. Every listener is therefore sent each instrument
+ * once at an inaudible volume ahead of time, and an instrument is only played to a listener once
+ * the client had time to load it.
  */
 public final class PlaybackManager implements Listener {
     private static final Sound[] VANILLA_INSTRUMENTS = {
@@ -46,9 +51,18 @@ public final class PlaybackManager implements Listener {
             Sound.BLOCK_NOTE_BLOCK_BANJO, Sound.BLOCK_NOTE_BLOCK_PLING
     };
 
+    /** Ticks a client gets to load an instrument after its warm-up sound. */
+    private static final int WARMUP_TICKS = 10;
+    /** Inaudible warm-up volume; the client skips sounds at exactly zero without loading them. */
+    private static final float WARMUP_VOLUME = 0.001f;
+    /** Distance beyond the audible range in which approaching players are warmed up. */
+    private static final double WARMUP_MARGIN = 16.0;
+
     private final CustomJukeboxPlugin plugin;
     private final Map<String, Playback> active = new HashMap<>();
     private final Map<UUID, PersonalState> personal = new HashMap<>();
+    /** Instruments each online player's client has been asked to load. */
+    private final Map<UUID, Warmth> warmth = new HashMap<>();
 
     public PlaybackManager(CustomJukeboxPlugin plugin) { this.plugin = plugin; }
 
@@ -68,7 +82,7 @@ public final class PlaybackManager implements Listener {
         if (!hasCapacity()) return false;
         try {
             Playback playback = new Playback(key, plugin.library().load(metadata), volume, loop,
-                    tick -> playWorld(location, tick), onEnd, () -> { });
+                    new WorldAudience(location.clone()), onEnd, () -> { });
             active.put(key, playback);
             playback.runTaskTimer(plugin, 0L, 1L);
             return true;
@@ -102,7 +116,7 @@ public final class PlaybackManager implements Listener {
         state.current = metadata;
         try {
             Playback playback = new Playback(key, plugin.library().load(metadata), state.volume, state.loop,
-                    tick -> playPlayer(player.getUniqueId(), tick), () -> advance(player.getUniqueId()),
+                    new PersonalAudience(player.getUniqueId()), () -> advance(player.getUniqueId()),
                     () -> showPersonalStatus(player.getUniqueId()));
             active.put(key, playback);
             playback.runTaskTimer(plugin, 0L, 1L);
@@ -196,6 +210,7 @@ public final class PlaybackManager implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         stopPersonal(event.getPlayer().getUniqueId());
         personal.remove(event.getPlayer().getUniqueId());
+        warmth.remove(event.getPlayer().getUniqueId());
     }
 
     public void stop(String key) {
@@ -214,19 +229,50 @@ public final class PlaybackManager implements Listener {
         return personal.computeIfAbsent(player, ignored -> new PersonalState(plugin.settings().personalVolume()));
     }
 
-    private static void playWorld(Location source, NoteTick tick) {
-        World world = source.getWorld();
-        if (world == null) return;
-        for (Player player : world.getPlayers()) {
-            player.playSound(source, tick.sound, SoundCategory.RECORDS, tick.volume, tick.pitch);
+    /** Sends every instrument in {@code instruments} the player's client was not yet asked to load. */
+    private void warm(Player player, int instruments, int now) {
+        Warmth state = warmth.computeIfAbsent(player.getUniqueId(), ignored -> new Warmth());
+        int missing = instruments & ~state.requested;
+        if (missing == 0) return;
+        Location at = player.getLocation();
+        for (int i = 0; i < VANILLA_INSTRUMENTS.length; i++) {
+            if ((missing & (1 << i)) == 0) continue;
+            player.playSound(at, VANILLA_INSTRUMENTS[i], SoundCategory.RECORDS, WARMUP_VOLUME, 1.0f);
+            state.readyAt[i] = now + WARMUP_TICKS;
         }
+        state.requested |= missing;
     }
 
-    private void playPlayer(UUID playerId, NoteTick tick) {
-        Player player = plugin.getServer().getPlayer(playerId);
-        if (player != null) {
-            player.playSound(player.getLocation(), tick.sound, SoundCategory.RECORDS, tick.volume, tick.pitch);
+    /** Instruments the player's client has had time to load. */
+    private int readyMask(Player player, int now) {
+        Warmth state = warmth.get(player.getUniqueId());
+        if (state == null) return 0;
+        int loading = state.requested & ~state.ready;
+        for (int i = 0; loading != 0 && i < VANILLA_INSTRUMENTS.length; i++) {
+            int bit = 1 << i;
+            if ((loading & bit) != 0 && state.readyAt[i] <= now) {
+                state.ready |= bit;
+                loading &= ~bit;
+            }
         }
+        return state.ready;
+    }
+
+    /** Vanilla instruments used by {@code song}, one bit per {@link #VANILLA_INSTRUMENTS} index. */
+    private static int instrumentMask(Song song) {
+        int mask = 0;
+        for (Layer layer : song.getLayerHashMap().values()) {
+            for (Note note : layer.getNotesAtTicks().values()) {
+                int instrument = Byte.toUnsignedInt(note.getInstrument());
+                if (instrument < VANILLA_INSTRUMENTS.length) mask |= 1 << instrument;
+            }
+        }
+        return mask;
+    }
+
+    /** Distance at which the client still hears a sound of {@code volume}, as vanilla computes it. */
+    private static double hearingRange(int volume) {
+        return Math.max(volume, 1) * 16.0;
     }
 
     private void showPersonalStatus(UUID playerId) {
@@ -244,30 +290,54 @@ public final class PlaybackManager implements Listener {
     private final class Playback extends BukkitRunnable {
         private final String key;
         private final Song song;
+        private final int instruments;
         private int sourceVolume;
-        private final Consumer<NoteTick> output;
+        private final Audience audience;
         private final Runnable onEnd;
         private final Runnable status;
+        private final List<Player> nearby = new ArrayList<>();
+        private final List<Player> hearing = new ArrayList<>();
+        private int[] readyMasks = new int[8];
         private double songTickAccumulator;
         private int songTick = -1;
         private int statusTick;
+        private int warmupWaited;
+        private boolean warmingUp = true;
         private boolean loop;
         private boolean paused;
 
         private Playback(String key, Song song, int sourceVolume, boolean loop,
-                         Consumer<NoteTick> output, Runnable onEnd, Runnable status) {
+                         Audience audience, Runnable onEnd, Runnable status) {
             this.key = key;
             this.song = song;
+            this.instruments = instrumentMask(song);
             this.sourceVolume = sourceVolume;
             this.loop = loop;
-            this.output = output;
+            this.audience = audience;
             this.onEnd = onEnd;
             this.status = status;
         }
 
         @Override public void run() {
             if (statusTick++ % 20 == 0) status.run();
+            int now = Bukkit.getCurrentTick();
+            nearby.clear();
+            hearing.clear();
+            audience.collect(hearingRange(sourceVolume), nearby, hearing);
+            for (Player player : nearby) warm(player, instruments, now);
             if (paused) return;
+            if (readyMasks.length < hearing.size()) readyMasks = new int[hearing.size() * 2];
+            boolean allReady = true;
+            for (int i = 0; i < hearing.size(); i++) {
+                readyMasks[i] = readyMask(hearing.get(i), now);
+                if ((readyMasks[i] & instruments) != instruments) allReady = false;
+            }
+            // The song starts once every listener has loaded its instruments, or after the
+            // warm-up time at most. Clients that heard these instruments before start at once.
+            if (warmingUp) {
+                if (!allReady && ++warmupWaited < WARMUP_TICKS) return;
+                warmingUp = false;
+            }
             songTickAccumulator += song.getSpeed() / 20.0;
             while (songTickAccumulator >= 1.0) {
                 songTickAccumulator -= 1.0;
@@ -285,18 +355,25 @@ public final class PlaybackManager implements Listener {
             }
         }
 
+        /** Plays the notes of {@code tick} to listeners in range whose client has loaded the instrument. */
         private void emit(int tick) {
-            if (sourceVolume <= 0) return;
+            if (sourceVolume <= 0 || hearing.isEmpty()) return;
             for (Layer layer : song.getLayerHashMap().values()) {
                 Note note = layer.getNote(tick);
                 if (note == null) continue;
                 int instrument = Byte.toUnsignedInt(note.getInstrument());
                 if (instrument >= VANILLA_INSTRUMENTS.length) continue;
+                int bit = 1 << instrument;
                 float velocity = Byte.toUnsignedInt(note.getVelocity()) / 100.0f;
                 float layerVolume = Byte.toUnsignedInt(layer.getVolume()) / 100.0f;
                 float volume = sourceVolume * velocity * layerVolume;
                 float pitch = (float) Math.pow(2.0, (Byte.toUnsignedInt(note.getKey()) - 45) / 12.0);
-                output.accept(new NoteTick(VANILLA_INSTRUMENTS[instrument], volume, pitch));
+                Sound sound = VANILLA_INSTRUMENTS[instrument];
+                for (int i = 0; i < hearing.size(); i++) {
+                    if ((readyMasks[i] & bit) == 0) continue;
+                    Player player = hearing.get(i);
+                    player.playSound(audience.soundAt(player), sound, SoundCategory.RECORDS, volume, pitch);
+                }
             }
         }
 
@@ -311,7 +388,53 @@ public final class PlaybackManager implements Listener {
         }
     }
 
-    private record NoteTick(Sound sound, float volume, float pitch) { }
+    /** Who hears a source, and where the sound comes from for each of them. */
+    private sealed interface Audience permits WorldAudience, PersonalAudience {
+        /**
+         * Adds players within {@code hearingRange} to {@code hearing}, and those plus players
+         * close to that range, who should load the song's instruments ahead of time, to {@code nearby}.
+         */
+        void collect(double hearingRange, List<Player> nearby, List<Player> hearing);
+
+        Location soundAt(Player listener);
+    }
+
+    /** A block source, heard by players in its world within vanilla hearing range. */
+    private record WorldAudience(Location source) implements Audience {
+        @Override public void collect(double hearingRange, List<Player> nearby, List<Player> hearing) {
+            World world = source.getWorld();
+            if (world == null) return;
+            double hear = hearingRange * hearingRange;
+            double warm = (hearingRange + WARMUP_MARGIN) * (hearingRange + WARMUP_MARGIN);
+            for (Player player : world.getPlayers()) {
+                double distance = player.getLocation().distanceSquared(source);
+                if (distance > warm) continue;
+                nearby.add(player);
+                if (distance <= hear) hearing.add(player);
+            }
+        }
+
+        @Override public Location soundAt(Player listener) { return source; }
+    }
+
+    /** Personal playback, heard only by its player, at the player's position. */
+    private record PersonalAudience(UUID owner) implements Audience {
+        @Override public void collect(double hearingRange, List<Player> nearby, List<Player> hearing) {
+            Player player = Bukkit.getPlayer(owner);
+            if (player == null) return;
+            nearby.add(player);
+            hearing.add(player);
+        }
+
+        @Override public Location soundAt(Player listener) { return listener.getLocation(); }
+    }
+
+    /** Warm-up progress of one client, one bit per {@link #VANILLA_INSTRUMENTS} index. */
+    private static final class Warmth {
+        private int requested;
+        private int ready;
+        private final int[] readyAt = new int[VANILLA_INSTRUMENTS.length];
+    }
 
     /** Snapshot of a player's personal playback for status displays. */
     public record NowPlaying(SongMetadata song, Duration elapsed, boolean paused, boolean loop, int queued) { }

@@ -19,6 +19,7 @@ import org.bukkit.event.block.BlockPhysicsEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
@@ -110,11 +111,15 @@ public final class SignListener implements Listener {
             if (!event.getChunk().isLoaded()) return;
             for (var state : event.getChunk().getTileEntities()) {
                 if (state instanceof TileState tile && plugin.signs().read(tile).isPresent()) {
-                    plugin.signs().track(tile);
-                    plugin.signs().handlePower(tile);
+                    plugin.signs().chunkLoaded(tile);
                 }
             }
         });
+    }
+
+    @EventHandler
+    public void onChunkUnload(ChunkUnloadEvent event) {
+        plugin.signs().chunkUnloaded(event.getWorld(), event.getChunk().getX(), event.getChunk().getZ());
     }
 
     @EventHandler(ignoreCancelled = true)

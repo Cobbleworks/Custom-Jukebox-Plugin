@@ -28,6 +28,9 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 - GUI items use non-italic coloured names and no longer show vanilla disc track names.
 - Jukebox signs show `[Jukebox]` in bold and summarize loop and redstone mode on the third line.
 - The sign editor opens in the folder of the sign's current song.
+- Songs no longer sound choppy the first time a player hears them: each player's client loads the song's instruments with an inaudible note first, and a song starts once nearby players are ready (at most half a second later).
+- Note sounds are sent only to players within hearing range of a sign or jukebox instead of to everyone in the world.
+- Sign and configured-jukebox songs stop when their chunk unloads; looping songs start again when it loads.
 - Pulse signs now toggle: each rising redstone edge starts the song, or stops it if it is already playing.
 - Toggle signs start once when power turns on instead of restarting a finished song on any nearby redstone activity.
 - Players without sign permission see which song a sign plays instead of an error.
