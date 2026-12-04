@@ -29,6 +29,7 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 - Jukebox signs show `[Jukebox]` in bold and summarize loop and redstone mode on the third line.
 - The sign editor opens in the folder of the sign's current song.
 - Songs no longer sound choppy the first time a player hears them: each player's client loads the song's instruments with an inaudible note first, and a song starts once nearby players are ready (at most half a second later).
+- Songs keep their real tempo when the server runs below 20 ticks per second; they used to slow down with the server. After a stall, missed notes are skipped instead of played in a burst.
 - Note sounds are sent only to players within hearing range of a sign or jukebox instead of to everyone in the world.
 - Sign and configured-jukebox songs stop when their chunk unloads; looping songs start again when it loads.
 - Pulse signs now toggle: each rising redstone edge starts the song, or stops it if it is already playing.

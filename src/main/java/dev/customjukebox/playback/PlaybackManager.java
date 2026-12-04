@@ -57,6 +57,11 @@ public final class PlaybackManager implements Listener {
     private static final float WARMUP_VOLUME = 0.001f;
     /** Distance beyond the audible range in which approaching players are warmed up. */
     private static final double WARMUP_MARGIN = 16.0;
+    /**
+     * Notes this far behind the real-time position are skipped instead of played in one burst,
+     * for example after the server stalled.
+     */
+    private static final double MAX_CATCH_UP_SECONDS = 0.25;
 
     private final CustomJukeboxPlugin plugin;
     private final Map<String, Playback> active = new HashMap<>();
@@ -299,6 +304,8 @@ public final class PlaybackManager implements Listener {
         private final List<Player> hearing = new ArrayList<>();
         private int[] readyMasks = new int[8];
         private double songTickAccumulator;
+        /** Clock reading of the previous run; songs advance by real time, not server ticks. */
+        private long lastNanos;
         private int songTick = -1;
         private int statusTick;
         private int warmupWaited;
@@ -325,6 +332,9 @@ public final class PlaybackManager implements Listener {
             hearing.clear();
             audience.collect(hearingRange(sourceVolume), nearby, hearing);
             for (Player player : nearby) warm(player, instruments, now);
+            long nanos = System.nanoTime();
+            long passed = nanos - lastNanos;
+            lastNanos = nanos;
             if (paused) return;
             if (readyMasks.length < hearing.size()) readyMasks = new int[hearing.size() * 2];
             boolean allReady = true;
@@ -337,10 +347,15 @@ public final class PlaybackManager implements Listener {
             if (warmingUp) {
                 if (!allReady && ++warmupWaited < WARMUP_TICKS) return;
                 warmingUp = false;
+                passed = 0;
             }
-            songTickAccumulator += song.getSpeed() / 20.0;
-            while (songTickAccumulator >= 1.0) {
-                songTickAccumulator -= 1.0;
+            // Advancing by measured time keeps the song's tempo when the server runs below
+            // 20 ticks per second; notes still land on the next tick after they are due.
+            songTickAccumulator += passed * (double) song.getSpeed() / 1_000_000_000L;
+            int due = (int) songTickAccumulator;
+            songTickAccumulator -= due;
+            int silent = due - (int) Math.ceil(song.getSpeed() * MAX_CATCH_UP_SECONDS);
+            for (int step = 0; step < due; step++) {
                 songTick++;
                 if (songTick > song.getLength()) {
                     if (loop) songTick = 0;
@@ -351,7 +366,7 @@ public final class PlaybackManager implements Listener {
                         return;
                     }
                 }
-                emit(songTick);
+                if (step >= silent) emit(songTick);
             }
         }
 
