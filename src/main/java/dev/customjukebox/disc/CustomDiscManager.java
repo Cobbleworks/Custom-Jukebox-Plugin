@@ -279,7 +279,8 @@ public final class CustomDiscManager implements Listener {
 
     private void activate(Chunk chunk) {
         if (!chunk.isLoaded()) return;
-        for (BlockState state : chunk.getTileEntities()) {
+        // Only jukeboxes, read live: snapshotting every block entity of the chunk is expensive.
+        for (BlockState state : chunk.getTileEntities(block -> block.getType() == Material.JUKEBOX, false)) {
             if (state instanceof Jukebox jukebox && isCustomDisc(jukebox.getRecord())) start(jukebox.getLocation(), null);
         }
     }

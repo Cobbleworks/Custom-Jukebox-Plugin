@@ -109,7 +109,10 @@ public final class SignListener implements Listener {
     public void onChunkLoad(ChunkLoadEvent event) {
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (!event.getChunk().isLoaded()) return;
-            for (var state : event.getChunk().getTileEntities()) {
+            // Filter by material first and read live states: snapshotting every block entity of
+            // each loaded chunk (chests, skulls, banners...) used to cost a large part of the tick.
+            for (var state : event.getChunk().getTileEntities(
+                    block -> block.getType() == Material.JUKEBOX || Tag.ALL_SIGNS.isTagged(block.getType()), false)) {
                 if (state instanceof TileState tile && plugin.signs().read(tile).isPresent()) {
                     plugin.signs().chunkLoaded(tile);
                 }
