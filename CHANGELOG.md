@@ -6,9 +6,8 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 
 ### Added
 
-- Redstone jukeboxes: sneak-right-click a jukebox with an empty hand (`customjukebox.jukebox.configure`) to choose a song, volume, loop, and redstone mode. The jukebox plays the song when the jukebox block itself is powered; a record inside takes priority.
+- Configured jukeboxes: sneak-right-click a jukebox with an empty hand (`customjukebox.jukebox.configure`) to choose a song, volume, and loop. An empty-handed right-click plays or stops the song (`customjukebox.jukebox.use`); jukeboxes ignore redstone, and a record inside takes priority.
 - Configured jukebox songs show as a floating label above the jukebox to nearby players, with a green note while playing.
-- Configured jukeboxes in redstone mode `Ignore` play or stop their song on an empty-handed right-click (`customjukebox.jukebox.use`); in other modes a right-click shows the song.
 - The sign editor's redstone button shows whether the sign is powered right now and which block supplies the power.
 - Added `/jukebox disc <player> <song>` for creating persistent song-bound records.
 - Added randomized intact music-disc artwork while excluding the cracked `11` record and disc fragments.

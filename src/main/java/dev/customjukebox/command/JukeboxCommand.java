@@ -120,10 +120,10 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         if (!sender.hasPermission("customjukebox.admin")) return denied(sender);
         List<BlockKey> signs = plugin.signs().validateAndList();
         if (signs.isEmpty()) {
-            Text.info(sender, "No jukebox signs or redstone jukeboxes yet. Write [jukebox] on the first line of a sign.");
+            Text.info(sender, "No jukebox signs or configured jukeboxes yet. Write [jukebox] on the first line of a sign.");
             return true;
         }
-        Text.info(sender, "Jukebox signs and redstone jukeboxes: ", String.valueOf(signs.size()));
+        Text.info(sender, "Jukebox signs and configured jukeboxes: ", String.valueOf(signs.size()));
         for (BlockKey key : signs) sender.sendMessage(signLine(key));
         return true;
     }
@@ -167,13 +167,13 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         }
         if (sender.hasPermission("customjukebox.admin")) {
             helpLine(sender, "/jukebox reload", "Rescan the songs folder");
-            helpLine(sender, "/jukebox list-signs", "Show all jukebox signs and redstone jukeboxes");
+            helpLine(sender, "/jukebox list-signs", "Show all jukebox signs and configured jukeboxes");
         }
         if (sender.hasPermission("customjukebox.sign.place")) {
             Text.info(sender, "Write [jukebox] on a sign to create a world jukebox.");
         }
         if (sender.hasPermission("customjukebox.jukebox.configure")) {
-            Text.info(sender, "Sneak-right-click a jukebox with an empty hand to set its redstone song.");
+            Text.info(sender, "Sneak-right-click a jukebox with an empty hand to give it a song.");
         }
         return true;
     }

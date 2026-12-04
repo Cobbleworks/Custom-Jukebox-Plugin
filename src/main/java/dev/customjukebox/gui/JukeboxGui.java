@@ -213,7 +213,8 @@ public final class JukeboxGui implements Listener {
         private void renderSignControls() {
             inventory.setItem(47, volumeItem(draft.volume()));
             inventory.setItem(48, toggleItem("Loop", draft.loop(), "Restart the song when it ends."));
-            inventory.setItem(49, redstoneItem());
+            // Jukeboxes are played by right-clicking; only signs react to redstone.
+            if (mode == Mode.SIGN) inventory.setItem(49, redstoneItem());
 
             boolean playing = Objects.equals(renderedPlaying, "block");
             inventory.setItem(50, playing
@@ -226,7 +227,7 @@ public final class JukeboxGui implements Listener {
             List<Component> lore = new ArrayList<>();
             lore.add(Text.plain("Song: ", LABEL).append(Text.plain(song, NamedTextColor.GOLD)));
             lore.add(Text.plain("Volume " + draft.volume() + (draft.loop() ? " · Loop" : "")
-                    + " · Redstone: " + draft.redstoneMode().display(), LABEL));
+                    + (mode == Mode.SIGN ? " · Redstone: " + draft.redstoneMode().display() : ""), LABEL));
             if (!draft.equals(saved)) {
                 lore.add(Component.empty());
                 lore.add(Text.plain("You have unsaved changes.", HINT));
@@ -240,19 +241,14 @@ public final class JukeboxGui implements Listener {
             List<Component> lore = new ArrayList<>();
             for (RedstoneMode mode : RedstoneMode.values()) {
                 boolean current = mode == draft.redstoneMode();
-                lore.add(Text.plain((current ? "▶ " : "   ") + mode.display() + ": " + describe(mode, this.mode),
+                lore.add(Text.plain((current ? "▶ " : "   ") + mode.display() + ": " + describe(mode),
                         current ? NamedTextColor.WHITE : NamedTextColor.DARK_GRAY));
             }
             lore.add(Component.empty());
             int radius = plugin.settings().redstoneRadius();
-            if (mode == Mode.JUKEBOX) lore.add(Text.plain("Reacts when the jukebox itself is powered.", LABEL));
-            else lore.add(Text.plain(radius == 0 ? "Reacts when the sign itself is powered."
+            lore.add(Text.plain(radius == 0 ? "Reacts when the sign itself is powered."
                     : "Reacts to redstone within " + radius + (radius == 1 ? " block." : " blocks."), LABEL));
             lore.add(powerLine());
-            TileState target = currentTarget();
-            if (target != null && plugin.signs().holdsRecord(target)) {
-                lore.add(Text.plain("Holds a record: the record plays instead.", NamedTextColor.GOLD));
-            }
             lore.add(Component.empty());
             lore.add(Text.plain("Left-click: next · Right-click: previous", HINT));
             Material icon = switch (draft.redstoneMode()) {
@@ -268,7 +264,7 @@ public final class JukeboxGui implements Listener {
             TileState target = currentTarget();
             Block source = target == null ? null : plugin.signs().powerSource(target);
             if (source == null) return Text.plain("Power now: off", LABEL);
-            String where = source.equals(target.getBlock()) ? "the " + mode.noun + " itself"
+            String where = source.equals(target.getBlock()) ? "the sign itself"
                     : name(source.getType()) + " at " + source.getX() + " " + source.getY() + " " + source.getZ();
             return Text.plain("Power now: on, from " + where, NamedTextColor.GREEN);
         }
@@ -439,7 +435,10 @@ public final class JukeboxGui implements Listener {
             switch (slot) {
                 case 47 -> draft = draft.withVolume(plugin.settings().clampVolume(draft.volume() + (click.isRightClick() ? -1 : 1)));
                 case 48 -> draft = draft.withLoop(!draft.loop());
-                case 49 -> draft = draft.withRedstone(click.isRightClick() ? previous(draft.redstoneMode()) : draft.redstoneMode().next());
+                case 49 -> {
+                    if (mode != Mode.SIGN) return false;
+                    draft = draft.withRedstone(click.isRightClick() ? previous(draft.redstoneMode()) : draft.redstoneMode().next());
+                }
                 case 50 -> {
                     TileState target = currentTarget();
                     if (target == null) { targetGone(); return true; }
@@ -523,11 +522,11 @@ public final class JukeboxGui implements Listener {
         @Override public Inventory getInventory() { return inventory; }
     }
 
-    private static String describe(RedstoneMode mode, Mode editor) {
+    private static String describe(RedstoneMode mode) {
         return switch (mode) {
             case TOGGLE -> "plays while powered";
             case PULSE -> "each pulse starts or stops";
-            case IGNORE -> editor == Mode.JUKEBOX ? "right-click plays or stops" : "no redstone";
+            case IGNORE -> "no redstone";
         };
     }
 
@@ -600,7 +599,7 @@ public final class JukeboxGui implements Listener {
 
     private enum Mode {
         SIGN("Jukebox Sign", "sign", true),
-        JUKEBOX("Redstone Jukebox", "jukebox", true),
+        JUKEBOX("Jukebox Settings", "jukebox", true),
         PERSONAL("Jukebox", null, false);
 
         private final String title;

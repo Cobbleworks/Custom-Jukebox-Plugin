@@ -8,7 +8,6 @@ import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
-import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Jukebox;
@@ -37,7 +36,7 @@ import java.util.Set;
  * Stores jukebox configuration on blocks and maintains the searchable location index.
  *
  * <p>Two kinds of blocks carry a configuration: jukebox signs, which react to redstone in a cube
- * around them, and physical jukeboxes, which react only when the jukebox block itself is powered.
+ * around them, and physical jukeboxes, which ignore redstone and are played by right-clicking.
  * A jukebox that holds a record plays the record instead; its configured song waits until the
  * record is removed.
  */
@@ -73,10 +72,9 @@ public final class SignManager {
         return state instanceof Sign || state instanceof Jukebox;
     }
 
-    /** Settings for a block that was never configured: jukeboxes exist to be powered, signs start inert. */
+    /** Settings for a block that was never configured. */
     public SignConfig defaultConfig(TileState state) {
-        return new SignConfig("", plugin.settings().defaultVolume(), false,
-                state instanceof Jukebox ? RedstoneMode.TOGGLE : RedstoneMode.IGNORE);
+        return new SignConfig("", plugin.settings().defaultVolume(), false, RedstoneMode.IGNORE);
     }
 
     public Optional<SignConfig> read(TileState state) {
@@ -99,6 +97,8 @@ public final class SignManager {
         if (read(state).map(SignConfig::redstoneMode).orElse(null) != config.redstoneMode()) {
             powered.remove(BlockKey.of(state.getLocation()));
         }
+        // Jukeboxes are played by clicking, never by redstone.
+        if (state instanceof Jukebox) config = config.withRedstone(RedstoneMode.IGNORE);
         PersistentDataContainer pdc = state.getPersistentDataContainer();
         pdc.set(markerKey, PersistentDataType.BYTE, (byte) 1);
         pdc.set(songKey, PersistentDataType.STRING, config.songId() == null ? "" : config.songId());
@@ -170,13 +170,14 @@ public final class SignManager {
      * <p>Toggle plays when power turns on and stops when it turns off. Pulse starts the song on a
      * rising edge, or stops it when it is already playing. A block seen for the first time (after
      * a restart, chunk load or mode change) has no previous state: a powered Toggle block starts,
-     * everything else only records the current state. A jukebox holding a record stays silent.
+     * everything else only records the current state. Jukeboxes ignore redstone; a jukebox that
+     * received a record (for example a vanilla disc) only has its configured song stopped.
      */
     public void handlePower(TileState state) {
         SignConfig config = read(state).orElse(null);
         BlockKey key = BlockKey.of(state.getLocation());
         if (config != null && holdsRecord(state) && isPlaying(state)) stop(state);
-        if (config == null || config.redstoneMode() == RedstoneMode.IGNORE) {
+        if (config == null || state instanceof Jukebox || config.redstoneMode() == RedstoneMode.IGNORE) {
             powered.remove(key);
             return;
         }
@@ -249,17 +250,11 @@ public final class SignManager {
     }
 
     /**
-     * Returns the block that currently counts as powering {@code state}, or null when it is
-     * unpowered. A jukebox counts only power reaching the jukebox block itself; a sign counts any
-     * powered block in the trigger cube around it.
+     * Returns the block that currently counts as powering a sign, or null when it is unpowered:
+     * any powered block in the trigger cube around it.
      */
     public Block powerSource(TileState state) {
-        Block block = state.getBlock();
-        if (state instanceof Jukebox) {
-            return block.getType() == Material.JUKEBOX && (block.isBlockPowered() || block.isBlockIndirectlyPowered())
-                    ? block : null;
-        }
-        return poweredBlockNear(block, plugin.settings().redstoneRadius());
+        return poweredBlockNear(state.getBlock(), plugin.settings().redstoneRadius());
     }
 
     /**

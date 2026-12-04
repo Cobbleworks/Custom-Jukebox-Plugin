@@ -1,7 +1,6 @@
 package dev.customjukebox.disc;
 
 import dev.customjukebox.CustomJukeboxPlugin;
-import dev.customjukebox.sign.RedstoneMode;
 import dev.customjukebox.sign.SignConfig;
 import dev.customjukebox.song.SongMetadata;
 import dev.customjukebox.ui.Text;
@@ -124,7 +123,7 @@ public final class CustomDiscManager implements Listener {
             return;
         }
         PlayerInventory inventory = player.getInventory();
-        // Sneak-clicking with an empty main hand opens the jukebox's redstone song editor.
+        // Sneak-clicking with an empty main hand opens the jukebox's song editor.
         if (player.isSneaking() && hand == EquipmentSlot.HAND && inventory.getItemInMainHand().isEmpty()
                 && player.hasPermission("customjukebox.jukebox.configure")
                 && block.getState() instanceof Jukebox jukebox) {
@@ -174,20 +173,14 @@ public final class CustomDiscManager implements Listener {
     }
 
     /**
-     * Handles an empty-handed click on a configured jukebox without a record. With redstone mode
-     * Ignore the click plays or stops its song; otherwise redstone is in charge and the click only
-     * tells the player what the jukebox plays. Returns false for unconfigured jukeboxes.
+     * Handles an empty-handed click on a configured jukebox without a record: the click plays its
+     * song, or stops it when it is playing. Returns false for unconfigured jukeboxes.
      */
     private boolean clickConfigured(Player player, Jukebox jukebox) {
         SignConfig config = plugin.signs().read(jukebox).orElse(null);
         if (config == null) return false;
         String title = plugin.library().find(config.songId()).map(SongMetadata::displayTitle).orElse(null);
         boolean playing = plugin.signs().isPlaying(jukebox);
-        if (config.redstoneMode() != RedstoneMode.IGNORE) {
-            if (title == null) actionBar(player, "This jukebox has no song yet.", null);
-            else actionBar(player, playing ? "Now playing: " : "Plays when powered: ", title);
-            return true;
-        }
         if (!player.hasPermission("customjukebox.jukebox.use")) {
             Text.error(player, "You do not have permission to play this jukebox.");
         } else if (playing) {
