@@ -1,6 +1,8 @@
 package dev.customjukebox.disc;
 
 import dev.customjukebox.CustomJukeboxPlugin;
+import dev.customjukebox.sign.RedstoneMode;
+import dev.customjukebox.sign.SignConfig;
 import dev.customjukebox.song.SongMetadata;
 import dev.customjukebox.ui.Text;
 import io.papermc.paper.datacomponent.DataComponentTypes;
@@ -150,7 +152,15 @@ public final class CustomDiscManager implements Listener {
         if (!record.isEmpty()) return;
 
         ItemStack held = inventory.getItem(hand);
-        if (!isCustomDisc(held)) return;
+        if (!isCustomDisc(held)) {
+            if (hand == EquipmentSlot.HAND && held.isEmpty() && !isRecord(inventory.getItemInOffHand())
+                    && clickConfigured(player, jukebox)) {
+                event.setCancelled(true);
+                markHandled(player);
+                player.swingHand(hand);
+            }
+            return;
+        }
         event.setCancelled(true);
         markHandled(player);
         if (!player.hasPermission("customjukebox.disc.use")) {
@@ -161,6 +171,47 @@ public final class CustomDiscManager implements Listener {
         insert(jukebox, held.asOne(), player);
         if (player.getGameMode() != GameMode.CREATIVE) held.subtract(1);
         player.swingHand(hand);
+    }
+
+    /**
+     * Handles an empty-handed click on a configured jukebox without a record. With redstone mode
+     * Ignore the click plays or stops its song; otherwise redstone is in charge and the click only
+     * tells the player what the jukebox plays. Returns false for unconfigured jukeboxes.
+     */
+    private boolean clickConfigured(Player player, Jukebox jukebox) {
+        SignConfig config = plugin.signs().read(jukebox).orElse(null);
+        if (config == null) return false;
+        String title = plugin.library().find(config.songId()).map(SongMetadata::displayTitle).orElse(null);
+        boolean playing = plugin.signs().isPlaying(jukebox);
+        if (config.redstoneMode() != RedstoneMode.IGNORE) {
+            if (title == null) actionBar(player, "This jukebox has no song yet.", null);
+            else actionBar(player, playing ? "Now playing: " : "Plays when powered: ", title);
+            return true;
+        }
+        if (!player.hasPermission("customjukebox.jukebox.use")) {
+            Text.error(player, "You do not have permission to play this jukebox.");
+        } else if (playing) {
+            plugin.signs().stop(jukebox);
+            actionBar(player, "Stopped: ", title);
+        } else if (title == null) {
+            actionBar(player, "This jukebox has no song yet.", null);
+        } else if (plugin.signs().play(jukebox)) {
+            actionBar(player, "Now playing: ", title);
+        } else {
+            Text.error(player, "Could not start playback. The server's playback limit may be reached.");
+        }
+        return true;
+    }
+
+    private static void actionBar(Player player, String message, String highlight) {
+        Component text = Component.text("♪ ", NamedTextColor.GOLD).append(Component.text(message, NamedTextColor.GRAY));
+        if (highlight != null) text = text.append(Component.text(highlight, NamedTextColor.GOLD));
+        player.sendActionBar(text);
+    }
+
+    /** Any item a jukebox accepts: a custom record or a vanilla disc. */
+    private boolean isRecord(ItemStack item) {
+        return isCustomDisc(item) || (!item.isEmpty() && item.hasData(DataComponentTypes.JUKEBOX_PLAYABLE));
     }
 
     /**

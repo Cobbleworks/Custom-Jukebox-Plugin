@@ -20,6 +20,9 @@ permissions:
   customjukebox.jukebox.configure:
     description: Set the song a jukebox plays when powered (sneak-right-click with an empty hand)
     default: op
+  customjukebox.jukebox.use:
+    description: Play and stop a configured jukebox with redstone mode Ignore by right-clicking it
+    default: true
   customjukebox.disc.create:
     description: Create song-bound custom records
     default: op

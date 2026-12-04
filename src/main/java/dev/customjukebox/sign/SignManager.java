@@ -52,6 +52,7 @@ public final class SignManager {
     private final Set<BlockKey> index = new LinkedHashSet<>();
     /** Last observed power per sign; absent until the sign's power was first checked. */
     private final Map<BlockKey, Boolean> powered = new HashMap<>();
+    private final JukeboxLabels labels;
     /** Interval of the fallback power check for changes that fired no nearby redstone event. */
     private static final long POWER_CHECK_TICKS = 10L;
 
@@ -60,6 +61,7 @@ public final class SignManager {
         markerKey = key("jukebox"); songKey = key("song"); volumeKey = key("volume");
         loopKey = key("loop"); redstoneKey = key("redstone");
         indexFile = new File(plugin.getDataFolder(), "signs.yml");
+        labels = new JukeboxLabels(plugin);
         loadIndex();
         plugin.getServer().getScheduler().runTaskTimer(plugin, this::refreshPower, POWER_CHECK_TICKS, POWER_CHECK_TICKS);
     }
@@ -114,13 +116,24 @@ public final class SignManager {
         state.update(true, false);
         index.add(BlockKey.of(state.getLocation()));
         saveIndex();
+        updateLabel(state);
     }
+
+    /** Shows or refreshes the song label above a configured jukebox. Signs carry their own text. */
+    private void updateLabel(TileState state) {
+        if (!(state instanceof Jukebox jukebox)) return;
+        read(state).ifPresent(config -> labels.sync(jukebox, config, isPlaying(state)));
+    }
+
+    /** Removes every jukebox label; they are recreated from the index after the next start. */
+    public void shutdown() { labels.removeAll(); }
 
     public void remove(Location location) {
         BlockKey key = BlockKey.of(location);
         plugin.playback().stop(key.sourceKey());
         index.remove(key);
         powered.remove(key);
+        labels.remove(key);
         saveIndex();
     }
 
@@ -132,11 +145,16 @@ public final class SignManager {
         Optional<SongMetadata> song = plugin.library().find(config.songId());
         if (song.isEmpty()) return false;
         BlockKey key = BlockKey.of(state.getLocation());
-        return plugin.playback().playSign(key.sourceKey(), state.getLocation().toCenterLocation(), song.get(),
+        boolean started = plugin.playback().playSign(key.sourceKey(), state.getLocation().toCenterLocation(), song.get(),
                 config.volume(), config.loop(), () -> { });
+        updateLabel(state);
+        return started;
     }
 
-    public void stop(TileState state) { stop(state.getLocation()); }
+    public void stop(TileState state) {
+        stop(state.getLocation());
+        updateLabel(state);
+    }
     /** Stops the configured song at {@code location}, for example when a record takes over a jukebox. */
     public void stop(Location location) { plugin.playback().stop(BlockKey.of(location).sourceKey()); }
     public boolean isPlaying(TileState state) { return plugin.playback().isActive(BlockKey.of(state.getLocation()).sourceKey()); }
@@ -157,11 +175,11 @@ public final class SignManager {
     public void handlePower(TileState state) {
         SignConfig config = read(state).orElse(null);
         BlockKey key = BlockKey.of(state.getLocation());
+        if (config != null && holdsRecord(state) && isPlaying(state)) stop(state);
         if (config == null || config.redstoneMode() == RedstoneMode.IGNORE) {
             powered.remove(key);
             return;
         }
-        if (holdsRecord(state) && isPlaying(state)) stop(state);
         boolean now = powerSource(state) != null;
         Boolean before = powered.put(key, now);
         if (before != null && before == now) return;
@@ -189,8 +207,13 @@ public final class SignManager {
             World world = plugin.getServer().getWorld(key.world());
             if (world == null || !world.isChunkLoaded(key.x() >> 4, key.z() >> 4)) continue;
             Block block = world.getBlockAt(key.x(), key.y(), key.z());
-            if (block.getState(false) instanceof TileState state && read(state).isPresent()) handlePower(state);
-            else remove(block.getLocation());
+            if (block.getState(false) instanceof TileState state && read(state).isPresent()) {
+                handlePower(state);
+                // Also restores labels lost to a chunk unload and shows songs that ended on their own.
+                updateLabel(state);
+            } else {
+                remove(block.getLocation());
+            }
         }
     }
 
@@ -309,7 +332,7 @@ public final class SignManager {
         return String.join(" · ", parts);
     }
 
-    private static String truncate(String value, int maxCodePoints) {
+    static String truncate(String value, int maxCodePoints) {
         if (value.codePointCount(0, value.length()) <= maxCodePoints) return value;
         int end = value.offsetByCodePoints(0, maxCodePoints - 1);
         return value.substring(0, end) + "…";

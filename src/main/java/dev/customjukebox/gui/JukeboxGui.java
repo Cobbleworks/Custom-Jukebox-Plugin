@@ -240,7 +240,7 @@ public final class JukeboxGui implements Listener {
             List<Component> lore = new ArrayList<>();
             for (RedstoneMode mode : RedstoneMode.values()) {
                 boolean current = mode == draft.redstoneMode();
-                lore.add(Text.plain((current ? "▶ " : "   ") + mode.display() + ": " + describe(mode),
+                lore.add(Text.plain((current ? "▶ " : "   ") + mode.display() + ": " + describe(mode, this.mode),
                         current ? NamedTextColor.WHITE : NamedTextColor.DARK_GRAY));
             }
             lore.add(Component.empty());
@@ -523,11 +523,11 @@ public final class JukeboxGui implements Listener {
         @Override public Inventory getInventory() { return inventory; }
     }
 
-    private static String describe(RedstoneMode mode) {
+    private static String describe(RedstoneMode mode, Mode editor) {
         return switch (mode) {
             case TOGGLE -> "plays while powered";
             case PULSE -> "each pulse starts or stops";
-            case IGNORE -> "no redstone";
+            case IGNORE -> editor == Mode.JUKEBOX ? "right-click plays or stops" : "no redstone";
         };
     }
 

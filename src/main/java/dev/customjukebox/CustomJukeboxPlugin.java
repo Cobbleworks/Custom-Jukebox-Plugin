@@ -53,6 +53,7 @@ public final class CustomJukeboxPlugin extends JavaPlugin {
 
     @Override public void onDisable() {
         if (discs != null) discs.shutdown();
+        if (signs != null) signs.shutdown();
         if (playback != null) playback.stopAll();
     }
 

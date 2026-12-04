@@ -137,7 +137,11 @@ The sign stores its own configuration using Paper's persistent data container. `
 
 Sneak-right-click a jukebox with an empty main hand to open the same editor for the jukebox block: song, volume, looping, and redstone mode. A jukebox's redstone mode starts as `Toggle`, so after **Save & close** it plays its song whenever the jukebox is powered. Unlike signs, a jukebox reacts only to power that reaches the jukebox block itself, such as a lever or button on it, dust leading into it, or a repeater facing it; `redstone.trigger-radius` does not apply. Normal right-clicks still insert and eject records.
 
-A record in the jukebox has priority: inserting one stops the configured song, and redstone is ignored until the record is removed. Breaking the jukebox removes its configuration. This needs `customjukebox.jukebox.configure`; without it, sneak-right-clicks behave as in vanilla.
+A configured jukebox shows its song name floating above it to players within about 12 blocks; the note turns green while it plays. The label is not saved with the world and is recreated whenever the chunk is loaded.
+
+Set the redstone mode to `Ignore` to make it a play button instead: an empty-handed right-click plays the song, or stops it if it is playing (`customjukebox.jukebox.use`, granted to everyone by default). In `Toggle` and `Pulse` mode redstone stays in charge, and a right-click only shows the song in the action bar.
+
+A record in the jukebox has priority: inserting one stops the configured song, and redstone and clicks are ignored until the record is removed. Breaking the jukebox removes its configuration. Configuring a jukebox needs `customjukebox.jukebox.configure`; without it, sneak-right-clicks behave as in vanilla.
 
 ### **Redstone Modes**
 
@@ -175,6 +179,7 @@ Insert the record into an ordinary jukebox to play the bound NBS song at the con
 | `customjukebox.play` | Use personal playback | `true` |
 | `customjukebox.sign.place` | Create and configure jukebox signs | `op` |
 | `customjukebox.jukebox.configure` | Set the song a jukebox plays when powered | `op` |
+| `customjukebox.jukebox.use` | Play and stop a configured jukebox in `Ignore` mode by right-clicking it | `true` |
 | `customjukebox.disc.create` | Create song-bound custom records | `op` |
 | `customjukebox.disc.use` | Insert and play custom records in jukebox blocks | `true` |
 | `customjukebox.admin` | Reload songs and list registered signs | `op` |
