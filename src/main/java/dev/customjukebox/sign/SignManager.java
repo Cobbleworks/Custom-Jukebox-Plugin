@@ -8,8 +8,12 @@ import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.Jukebox;
 import org.bukkit.block.Sign;
+import org.bukkit.block.TileState;
 import org.bukkit.block.data.AnaloguePowerable;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Powerable;
@@ -30,7 +34,12 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Stores sign configuration on blocks and maintains the searchable location index.
+ * Stores jukebox configuration on blocks and maintains the searchable location index.
+ *
+ * <p>Two kinds of blocks carry a configuration: jukebox signs, which react to redstone in a cube
+ * around them, and physical jukeboxes, which react only when the jukebox block itself is powered.
+ * A jukebox that holds a record plays the record instead; its configured song waits until the
+ * record is removed.
  */
 public final class SignManager {
     private final CustomJukeboxPlugin plugin;
@@ -57,8 +66,20 @@ public final class SignManager {
 
     private NamespacedKey key(String value) { return new NamespacedKey(plugin, value); }
 
-    public Optional<SignConfig> read(Sign sign) {
-        PersistentDataContainer pdc = sign.getPersistentDataContainer();
+    /** True for block states that can hold a configuration. */
+    public static boolean isConfigurable(BlockState state) {
+        return state instanceof Sign || state instanceof Jukebox;
+    }
+
+    /** Settings for a block that was never configured: jukeboxes exist to be powered, signs start inert. */
+    public SignConfig defaultConfig(TileState state) {
+        return new SignConfig("", plugin.settings().defaultVolume(), false,
+                state instanceof Jukebox ? RedstoneMode.TOGGLE : RedstoneMode.IGNORE);
+    }
+
+    public Optional<SignConfig> read(TileState state) {
+        if (!isConfigurable(state)) return Optional.empty();
+        PersistentDataContainer pdc = state.getPersistentDataContainer();
         if (!pdc.has(markerKey, PersistentDataType.BYTE)) return Optional.empty();
         String song = pdc.getOrDefault(songKey, PersistentDataType.STRING, "");
         int volume = plugin.settings().clampVolume(pdc.getOrDefault(volumeKey, PersistentDataType.INTEGER,
@@ -71,18 +92,18 @@ public final class SignManager {
         return Optional.of(new SignConfig(song, volume, loop, mode));
     }
 
-    public void write(Sign sign, SignConfig config, boolean rewriteText) {
-        // A new redstone mode starts from a fresh power state, so a powered Toggle sign starts playing.
-        if (read(sign).map(SignConfig::redstoneMode).orElse(null) != config.redstoneMode()) {
-            powered.remove(BlockKey.of(sign.getLocation()));
+    public void write(TileState state, SignConfig config, boolean rewriteText) {
+        // A new redstone mode starts from a fresh power state, so a powered Toggle block starts playing.
+        if (read(state).map(SignConfig::redstoneMode).orElse(null) != config.redstoneMode()) {
+            powered.remove(BlockKey.of(state.getLocation()));
         }
-        PersistentDataContainer pdc = sign.getPersistentDataContainer();
+        PersistentDataContainer pdc = state.getPersistentDataContainer();
         pdc.set(markerKey, PersistentDataType.BYTE, (byte) 1);
         pdc.set(songKey, PersistentDataType.STRING, config.songId() == null ? "" : config.songId());
         pdc.set(volumeKey, PersistentDataType.INTEGER, plugin.settings().clampVolume(config.volume()));
         pdc.set(loopKey, PersistentDataType.BYTE, config.loop() ? (byte) 1 : (byte) 0);
         pdc.set(redstoneKey, PersistentDataType.STRING, config.redstoneMode().name());
-        if (rewriteText) {
+        if (rewriteText && state instanceof Sign sign) {
             sign.getSide(Side.FRONT).line(0, Component.text("[Jukebox]", NamedTextColor.DARK_BLUE, TextDecoration.BOLD));
             String title = plugin.library().find(config.songId())
                     .map(SongMetadata::displayTitle)
@@ -90,8 +111,8 @@ public final class SignManager {
             sign.getSide(Side.FRONT).line(1, Component.text(truncate(title, 15)));
             sign.getSide(Side.FRONT).line(2, Component.text(summary(config), NamedTextColor.DARK_GRAY));
         }
-        sign.update(true, false);
-        index.add(BlockKey.of(sign.getLocation()));
+        state.update(true, false);
+        index.add(BlockKey.of(state.getLocation()));
         saveIndex();
     }
 
@@ -103,46 +124,55 @@ public final class SignManager {
         saveIndex();
     }
 
-    public boolean play(Sign sign) {
-        Optional<SignConfig> maybeConfig = read(sign);
+    public boolean play(TileState state) {
+        if (holdsRecord(state)) return false;
+        Optional<SignConfig> maybeConfig = read(state);
         if (maybeConfig.isEmpty()) return false;
         SignConfig config = maybeConfig.get();
         Optional<SongMetadata> song = plugin.library().find(config.songId());
         if (song.isEmpty()) return false;
-        BlockKey key = BlockKey.of(sign.getLocation());
-        return plugin.playback().playSign(key.sourceKey(), sign.getLocation().toCenterLocation(), song.get(),
+        BlockKey key = BlockKey.of(state.getLocation());
+        return plugin.playback().playSign(key.sourceKey(), state.getLocation().toCenterLocation(), song.get(),
                 config.volume(), config.loop(), () -> { });
     }
 
-    public void stop(Sign sign) { plugin.playback().stop(BlockKey.of(sign.getLocation()).sourceKey()); }
-    public boolean isPlaying(Sign sign) { return plugin.playback().isActive(BlockKey.of(sign.getLocation()).sourceKey()); }
+    public void stop(TileState state) { stop(state.getLocation()); }
+    /** Stops the configured song at {@code location}, for example when a record takes over a jukebox. */
+    public void stop(Location location) { plugin.playback().stop(BlockKey.of(location).sourceKey()); }
+    public boolean isPlaying(TileState state) { return plugin.playback().isActive(BlockKey.of(state.getLocation()).sourceKey()); }
+
+    /** A record in a jukebox has priority over the jukebox's configured song. */
+    public boolean holdsRecord(TileState state) {
+        return state instanceof Jukebox jukebox && jukebox.hasRecord();
+    }
 
     /**
-     * Re-reads the redstone power around {@code sign} and reacts to a change since the last check.
+     * Re-reads the redstone power of {@code state} and reacts to a change since the last check.
      *
      * <p>Toggle plays when power turns on and stops when it turns off. Pulse starts the song on a
-     * rising edge, or stops it when it is already playing. A sign seen for the first time (after
-     * a restart, chunk load or mode change) has no previous state: a powered Toggle sign starts,
-     * everything else only records the current state.
+     * rising edge, or stops it when it is already playing. A block seen for the first time (after
+     * a restart, chunk load or mode change) has no previous state: a powered Toggle block starts,
+     * everything else only records the current state. A jukebox holding a record stays silent.
      */
-    public void handlePower(Sign sign) {
-        SignConfig config = read(sign).orElse(null);
-        BlockKey key = BlockKey.of(sign.getLocation());
+    public void handlePower(TileState state) {
+        SignConfig config = read(state).orElse(null);
+        BlockKey key = BlockKey.of(state.getLocation());
         if (config == null || config.redstoneMode() == RedstoneMode.IGNORE) {
             powered.remove(key);
             return;
         }
-        boolean now = isPoweredNear(sign.getBlock(), plugin.settings().redstoneRadius());
+        if (holdsRecord(state) && isPlaying(state)) stop(state);
+        boolean now = powerSource(state) != null;
         Boolean before = powered.put(key, now);
         if (before != null && before == now) return;
         switch (config.redstoneMode()) {
             case TOGGLE -> {
-                if (now) { if (!isPlaying(sign)) play(sign); }
-                else if (before != null) stop(sign);
+                if (now) { if (!isPlaying(state)) play(state); }
+                else if (before != null) stop(state);
             }
             case PULSE -> {
                 if (!now || before == null) return;
-                if (isPlaying(sign)) stop(sign); else play(sign);
+                if (isPlaying(state)) stop(state); else play(state);
             }
             case IGNORE -> { }
         }
@@ -151,21 +181,24 @@ public final class SignManager {
     /**
      * Re-checks every loaded redstone sign. Events only cover power changes near the switch that
      * caused them; this catches the rest, such as pistons moving redstone blocks or delayed
-     * repeater chains, so a Toggle sign never keeps playing after its power is gone.
+     * repeater chains, so a Toggle block never keeps playing after its power is gone. Blocks that
+     * disappeared without an event (explosions, commands) are dropped and their song stopped.
      */
     private void refreshPower() {
         for (BlockKey key : List.copyOf(index)) {
             World world = plugin.getServer().getWorld(key.world());
             if (world == null || !world.isChunkLoaded(key.x() >> 4, key.z() >> 4)) continue;
-            if (world.getBlockAt(key.x(), key.y(), key.z()).getState(false) instanceof Sign sign) handlePower(sign);
+            Block block = world.getBlockAt(key.x(), key.y(), key.z());
+            if (block.getState(false) instanceof TileState state && read(state).isPresent()) handlePower(state);
+            else remove(block.getLocation());
         }
     }
 
     /**
-     * Returns registered jukebox signs within {@code radius} blocks (cube) of {@code origin}.
-     * Only the index is consulted, so no block states are read for empty positions.
+     * Returns registered jukebox signs and jukeboxes within {@code radius} blocks (cube) of
+     * {@code origin}. Only the index is consulted, so no block states are read for empty positions.
      */
-    public List<Sign> signsNear(Block origin, int radius) {
+    public List<TileState> configuredNear(Block origin, int radius) {
         World world = origin.getWorld();
         int side = 2 * radius + 1;
         List<BlockKey> keys = new ArrayList<>();
@@ -182,22 +215,37 @@ public final class SignManager {
                 if (index.contains(key)) keys.add(key);
             }
         }
-        List<Sign> signs = new ArrayList<>();
+        List<TileState> states = new ArrayList<>();
         for (BlockKey key : keys) {
             if (!world.isChunkLoaded(key.x() >> 4, key.z() >> 4)) continue;
-            if (world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof Sign sign && read(sign).isPresent()) {
-                signs.add(sign);
+            if (world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof TileState state && read(state).isPresent()) {
+                states.add(state);
             }
         }
-        return signs;
+        return states;
     }
 
     /**
-     * True when any block in the cube around {@code center} carries redstone power: powered or
-     * indirectly powered blocks, active levers/buttons/plates/repeaters, or lit redstone dust.
+     * Returns the block that currently counts as powering {@code state}, or null when it is
+     * unpowered. A jukebox counts only power reaching the jukebox block itself; a sign counts any
+     * powered block in the trigger cube around it.
+     */
+    public Block powerSource(TileState state) {
+        Block block = state.getBlock();
+        if (state instanceof Jukebox) {
+            return block.getType() == Material.JUKEBOX && (block.isBlockPowered() || block.isBlockIndirectlyPowered())
+                    ? block : null;
+        }
+        return poweredBlockNear(block, plugin.settings().redstoneRadius());
+    }
+
+    /**
+     * Returns the first block in the cube around {@code center} that carries redstone power:
+     * powered or indirectly powered blocks, active levers/buttons/plates/repeaters, lit redstone
+     * dust, or powered redstone consumers such as doors and copper bulbs. Null when there is none.
      * Blocks in unloaded chunks are skipped instead of being loaded.
      */
-    static boolean isPoweredNear(Block center, int radius) {
+    static Block poweredBlockNear(Block center, int radius) {
         World world = center.getWorld();
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
@@ -207,26 +255,26 @@ public final class SignManager {
                     int y = center.getY() + dy;
                     if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
                     Block block = world.getBlockAt(x, y, z);
-                    if (block.isBlockPowered() || block.isBlockIndirectlyPowered()) return true;
+                    if (block.isBlockPowered() || block.isBlockIndirectlyPowered()) return block;
                     BlockData data = block.getBlockData();
-                    if (data instanceof Powerable powerable && powerable.isPowered()) return true;
-                    if (data instanceof AnaloguePowerable analogue && analogue.getPower() > 0) return true;
+                    if (data instanceof Powerable powerable && powerable.isPowered()) return block;
+                    if (data instanceof AnaloguePowerable analogue && analogue.getPower() > 0) return block;
                 }
             }
         }
-        return false;
+        return null;
     }
 
-    /** Re-registers a configured sign that is missing from the index (e.g. after signs.yml was lost). */
-    public void track(Sign sign) {
-        if (index.add(BlockKey.of(sign.getLocation()))) saveIndex();
+    /** Re-registers a configured block that is missing from the index (e.g. after signs.yml was lost). */
+    public void track(TileState state) {
+        if (index.add(BlockKey.of(state.getLocation()))) saveIndex();
     }
 
     public List<BlockKey> validateAndList() {
         boolean changed = index.removeIf(key -> {
             World world = plugin.getServer().getWorld(key.world());
             if (world == null || !world.isChunkLoaded(key.x() >> 4, key.z() >> 4)) return false;
-            return !(world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof Sign sign) || read(sign).isEmpty();
+            return !(world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof TileState state) || read(state).isEmpty();
         });
         if (changed) saveIndex();
         return new ArrayList<>(index);
@@ -236,7 +284,7 @@ public final class SignManager {
         for (BlockKey key : validateAndList()) {
             World world = plugin.getServer().getWorld(key.world());
             if (world == null || !world.isChunkLoaded(key.x() >> 4, key.z() >> 4)) continue;
-            if (world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof Sign sign) handlePower(sign);
+            if (world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof TileState state) handlePower(state);
         }
     }
 
@@ -271,7 +319,7 @@ public final class SignManager {
         public static BlockKey of(Location location) {
             return new BlockKey(location.getWorld().getName(), location.getBlockX(), location.getBlockY(), location.getBlockZ());
         }
-        public String sourceKey() { return "sign:" + encode(); }
+        public String sourceKey() { return "block:" + encode(); }
         public String encode() { return world + ";" + x + ";" + y + ";" + z; }
         public static Optional<BlockKey> parse(String encoded) {
             String[] parts = encoded.split(";", -1);

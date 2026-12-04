@@ -6,6 +6,8 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 
 ### Added
 
+- Redstone jukeboxes: sneak-right-click a jukebox with an empty hand (`customjukebox.jukebox.configure`) to choose a song, volume, loop, and redstone mode. The jukebox plays the song when the jukebox block itself is powered; a record inside takes priority.
+- The sign editor's redstone button shows whether the sign is powered right now and which block supplies the power.
 - Added `/jukebox disc <player> <song>` for creating persistent song-bound records.
 - Added randomized intact music-disc artwork while excluding the cracked `11` record and disc fragments.
 - Added physical jukebox playback for custom records, including player interaction and hopper transfers.
@@ -31,6 +33,7 @@ Notable changes to Custom Jukebox are documented in GitHub release notes.
 
 ### Fixed
 
+- Configured signs and jukeboxes that disappear without an event, for example in an explosion, stop playing and leave the index.
 - Toggle signs reliably stop when their power is removed. Power changes from switches up to two blocks outside the trigger radius, or that fire no redstone event near the sign, were missed, so the song kept playing.
 - Saving a sign applies its redstone mode immediately, so a sign switched to Toggle while powered starts playing.
 

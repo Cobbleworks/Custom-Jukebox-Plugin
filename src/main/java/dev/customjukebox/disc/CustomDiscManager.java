@@ -122,6 +122,15 @@ public final class CustomDiscManager implements Listener {
             return;
         }
         PlayerInventory inventory = player.getInventory();
+        // Sneak-clicking with an empty main hand opens the jukebox's redstone song editor.
+        if (player.isSneaking() && hand == EquipmentSlot.HAND && inventory.getItemInMainHand().isEmpty()
+                && player.hasPermission("customjukebox.jukebox.configure")
+                && block.getState() instanceof Jukebox jukebox) {
+            event.setCancelled(true);
+            markHandled(player);
+            plugin.guis().openBlock(player, jukebox);
+            return;
+        }
         // Vanilla skips block interaction when sneaking with an item in either hand.
         if (player.isSneaking() && (!inventory.getItemInMainHand().isEmpty()
                 || !inventory.getItemInOffHand().isEmpty())) return;
@@ -296,6 +305,8 @@ public final class CustomDiscManager implements Listener {
             return;
         }
 
+        // The record takes over from the jukebox's configured redstone song.
+        plugin.signs().stop(location);
         BlockPosition position = BlockPosition.of(location);
         activeJukeboxes.put(position, id.get());
         boolean started = plugin.playback().playJukebox(position.sourceKey(), location.toCenterLocation(),

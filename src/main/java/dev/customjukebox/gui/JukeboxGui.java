@@ -16,7 +16,10 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
+import org.bukkit.block.Block;
+import org.bukkit.block.Jukebox;
 import org.bukkit.block.Sign;
+import org.bukkit.block.TileState;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -63,10 +66,11 @@ public final class JukeboxGui implements Listener {
         new Session(player, Mode.PERSONAL, null, null).open();
     }
 
-    public void openSign(Player player, Sign sign) {
-        SignConfig config = plugin.signs().read(sign).orElse(new SignConfig("",
-                plugin.settings().defaultVolume(), false, RedstoneMode.IGNORE));
-        Session session = new Session(player, Mode.SIGN, sign.getLocation(), config);
+    /** Opens the editor of a jukebox sign or a physical jukebox; jukeboxes need no prior configuration. */
+    public void openBlock(Player player, TileState state) {
+        SignConfig config = plugin.signs().read(state).orElse(plugin.signs().defaultConfig(state));
+        Session session = new Session(player, state instanceof Jukebox ? Mode.JUKEBOX : Mode.SIGN,
+                state.getLocation(), config);
         // Start where the configured song lives so it is visible immediately.
         plugin.library().find(config.songId()).ifPresent(session::reveal);
         session.open();
@@ -94,7 +98,7 @@ public final class JukeboxGui implements Listener {
     private final class Session implements InventoryHolder {
         private final Player player;
         private final Mode mode;
-        private final Location signLocation;
+        private final Location blockLocation;
         private final SignConfig saved;
         private Inventory inventory;
         private SignConfig draft;
@@ -103,8 +107,8 @@ public final class JukeboxGui implements Listener {
         private List<BrowserEntry> entries = List.of();
         private String renderedPlaying;
 
-        private Session(Player player, Mode mode, Location signLocation, SignConfig draft) {
-            this.player = player; this.mode = mode; this.signLocation = signLocation;
+        private Session(Player player, Mode mode, Location blockLocation, SignConfig draft) {
+            this.player = player; this.mode = mode; this.blockLocation = blockLocation;
             this.draft = draft; this.saved = draft;
         }
 
@@ -135,7 +139,7 @@ public final class JukeboxGui implements Listener {
         }
 
         private Component title() {
-            Component base = Component.text(mode == Mode.SIGN ? "Jukebox Sign" : "Jukebox");
+            Component base = Component.text(mode.title);
             if (currentFolder.isEmpty()) return base;
             String path = currentFolder;
             String[] parts = path.split("/");
@@ -162,9 +166,9 @@ public final class JukeboxGui implements Listener {
         }
 
         private String playingId() {
-            if (mode == Mode.SIGN) {
-                Sign sign = currentSign();
-                return sign != null && plugin.signs().isPlaying(sign) ? "sign" : null;
+            if (mode.editsBlock) {
+                TileState target = currentTarget();
+                return target != null && plugin.signs().isPlaying(target) ? "block" : null;
             }
             return plugin.playback().nowPlaying(player.getUniqueId()).map(now -> now.song().id()).orElse(null);
         }
@@ -186,7 +190,7 @@ public final class JukeboxGui implements Listener {
             }
             int from = page * PAGE_SIZE;
             List<BrowserEntry> visible = entries.subList(from, Math.min(from + PAGE_SIZE, entries.size()));
-            String highlight = mode == Mode.SIGN ? draft.songId() : renderedPlaying;
+            String highlight = mode.editsBlock ? draft.songId() : renderedPlaying;
             for (int i = 0; i < visible.size(); i++) {
                 if (visible.get(i) instanceof FolderEntry folder) inventory.setItem(i, folderItem(folder.path(), highlight));
                 else if (visible.get(i) instanceof SongEntry song) inventory.setItem(i, songItem(song.song()));
@@ -203,7 +207,7 @@ public final class JukeboxGui implements Listener {
             String pageInfo = "Page " + (page + 1) + " of " + pageCount();
             if (page > 0) inventory.setItem(SLOT_PREVIOUS, item(Material.ARROW, "◀ Previous page", NamedTextColor.WHITE, pageInfo));
             if (page + 1 < pageCount()) inventory.setItem(SLOT_NEXT, item(Material.ARROW, "Next page ▶", NamedTextColor.WHITE, pageInfo));
-            if (mode == Mode.SIGN) renderSignControls(); else renderPersonalControls();
+            if (mode.editsBlock) renderSignControls(); else renderPersonalControls();
         }
 
         private void renderSignControls() {
@@ -211,11 +215,11 @@ public final class JukeboxGui implements Listener {
             inventory.setItem(48, toggleItem("Loop", draft.loop(), "Restart the song when it ends."));
             inventory.setItem(49, redstoneItem());
 
-            boolean playing = Objects.equals(renderedPlaying, "sign");
+            boolean playing = Objects.equals(renderedPlaying, "block");
             inventory.setItem(50, playing
-                    ? item(Material.BARRIER, "■ Stop test", NamedTextColor.RED, "Stops playback at this sign.")
+                    ? item(Material.BARRIER, "■ Stop test", NamedTextColor.RED, "Stops playback at this " + mode.noun + ".")
                     : item(Material.JUKEBOX, "▶ Test playback", NamedTextColor.GREEN,
-                    "Plays the selected song at this sign", "for everyone nearby. Saves the sign."));
+                    "Plays the selected song at this " + mode.noun, "for everyone nearby. Saves the " + mode.noun + "."));
 
             String song = plugin.library().find(draft.songId()).map(SongMetadata::displayTitle)
                     .orElse(draft.songId().isBlank() ? "none" : draft.songId() + " (missing)");
@@ -241,8 +245,14 @@ public final class JukeboxGui implements Listener {
             }
             lore.add(Component.empty());
             int radius = plugin.settings().redstoneRadius();
-            lore.add(Text.plain(radius == 0 ? "Reacts when the sign itself is powered."
+            if (mode == Mode.JUKEBOX) lore.add(Text.plain("Reacts when the jukebox itself is powered.", LABEL));
+            else lore.add(Text.plain(radius == 0 ? "Reacts when the sign itself is powered."
                     : "Reacts to redstone within " + radius + (radius == 1 ? " block." : " blocks."), LABEL));
+            lore.add(powerLine());
+            TileState target = currentTarget();
+            if (target != null && plugin.signs().holdsRecord(target)) {
+                lore.add(Text.plain("Holds a record: the record plays instead.", NamedTextColor.GOLD));
+            }
             lore.add(Component.empty());
             lore.add(Text.plain("Left-click: next · Right-click: previous", HINT));
             Material icon = switch (draft.redstoneMode()) {
@@ -251,6 +261,16 @@ public final class JukeboxGui implements Listener {
                 case IGNORE -> Material.GUNPOWDER;
             };
             return item(icon, Text.plain("Redstone: " + draft.redstoneMode().display(), NamedTextColor.RED), lore);
+        }
+
+        /** Shows which block currently powers the target, so stray power nearby is easy to spot. */
+        private Component powerLine() {
+            TileState target = currentTarget();
+            Block source = target == null ? null : plugin.signs().powerSource(target);
+            if (source == null) return Text.plain("Power now: off", LABEL);
+            String where = source.equals(target.getBlock()) ? "the " + mode.noun + " itself"
+                    : name(source.getType()) + " at " + source.getX() + " " + source.getY() + " " + source.getZ();
+            return Text.plain("Power now: on, from " + where, NamedTextColor.GREEN);
         }
 
         private void renderPersonalControls() {
@@ -307,10 +327,10 @@ public final class JukeboxGui implements Listener {
             lore.add(Component.empty());
             boolean marked;
             Component discHint = canTakeDiscs() ? Text.plain("Middle-click or Q: take a record", HINT) : null;
-            if (mode == Mode.SIGN) {
+            if (mode.editsBlock) {
                 marked = song.id().equalsIgnoreCase(draft.songId());
-                lore.add(marked ? Text.plain("✔ Selected for this sign", NamedTextColor.GREEN)
-                        : Text.plain("Click: select for this sign", HINT));
+                lore.add(marked ? Text.plain("✔ Selected for this " + mode.noun, NamedTextColor.GREEN)
+                        : Text.plain("Click: select for this " + mode.noun, HINT));
                 if (discHint != null) lore.add(discHint);
             } else {
                 marked = song.id().equals(renderedPlaying);
@@ -323,7 +343,7 @@ public final class JukeboxGui implements Listener {
                 }
                 if (discHint != null) lore.add(discHint);
             }
-            Component name = Text.plain(marked ? (mode == Mode.SIGN ? "✔ " : "♪ ") : "",
+            Component name = Text.plain(marked ? (mode.editsBlock ? "✔ " : "♪ ") : "",
                     NamedTextColor.GREEN).append(Text.plain(song.displayTitle(), NamedTextColor.GOLD));
             ItemStack stack = item(discFor(song), name, lore);
             return marked ? glint(stack) : stack;
@@ -336,7 +356,7 @@ public final class JukeboxGui implements Listener {
             boolean contains = highlightedSong != null
                     && highlightedSong.startsWith(path.toLowerCase(Locale.ROOT) + "/");
             if (contains) {
-                lore.add(Text.plain(mode == Mode.SIGN ? "Contains the selected song" : "Contains the playing song",
+                lore.add(Text.plain(mode.editsBlock ? "Contains the selected song" : "Contains the playing song",
                         NamedTextColor.GREEN));
             }
             lore.add(Component.empty());
@@ -377,7 +397,7 @@ public final class JukeboxGui implements Listener {
                 case SLOT_PREVIOUS -> { if (page == 0) return; page--; }
                 case SLOT_NEXT -> { if (page + 1 >= pageCount()) return; page++; }
                 default -> {
-                    boolean handled = mode == Mode.SIGN ? clickSign(slot, click) : clickPersonal(slot, click);
+                    boolean handled = mode.editsBlock ? clickSign(slot, click) : clickPersonal(slot, click);
                     if (!handled) return;
                 }
             }
@@ -390,7 +410,7 @@ public final class JukeboxGui implements Listener {
                 giveDisc(song);
                 return;
             }
-            if (mode == Mode.SIGN) {
+            if (mode.editsBlock) {
                 draft = draft.withSong(song.id());
                 return;
             }
@@ -421,23 +441,27 @@ public final class JukeboxGui implements Listener {
                 case 48 -> draft = draft.withLoop(!draft.loop());
                 case 49 -> draft = draft.withRedstone(click.isRightClick() ? previous(draft.redstoneMode()) : draft.redstoneMode().next());
                 case 50 -> {
-                    Sign sign = currentSign();
-                    if (sign == null) { signGone(); return true; }
-                    if (plugin.signs().isPlaying(sign)) { plugin.signs().stop(sign); return true; }
+                    TileState target = currentTarget();
+                    if (target == null) { targetGone(); return true; }
+                    if (plugin.signs().isPlaying(target)) { plugin.signs().stop(target); return true; }
                     if (plugin.library().find(draft.songId()).isEmpty()) {
                         Text.error(player, "Select a song first.");
                         return true;
                     }
-                    plugin.signs().write(sign, draft, true);
-                    if (!plugin.signs().play(sign)) Text.error(player, "Could not start playback. The server's playback limit may be reached.");
+                    if (plugin.signs().holdsRecord(target)) {
+                        Text.error(player, "Take the record out of the jukebox first.");
+                        return true;
+                    }
+                    plugin.signs().write(target, draft, true);
+                    if (!plugin.signs().play(target)) Text.error(player, "Could not start playback. The server's playback limit may be reached.");
                 }
                 case 51 -> {
-                    Sign sign = currentSign();
-                    if (sign == null) signGone();
+                    TileState target = currentTarget();
+                    if (target == null) targetGone();
                     else {
-                        plugin.signs().write(sign, draft, true);
-                        plugin.signs().handlePower(sign);
-                        Text.success(player, "Jukebox sign saved.");
+                        plugin.signs().write(target, draft, true);
+                        plugin.signs().handlePower(target);
+                        Text.success(player, mode == Mode.JUKEBOX ? "Jukebox saved." : "Jukebox sign saved.");
                     }
                     player.closeInventory();
                 }
@@ -476,8 +500,8 @@ public final class JukeboxGui implements Listener {
             return true;
         }
 
-        private void signGone() {
-            Text.error(player, "That sign no longer exists.");
+        private void targetGone() {
+            Text.error(player, "That " + mode.noun + " no longer exists.");
             player.closeInventory();
         }
 
@@ -485,10 +509,15 @@ public final class JukeboxGui implements Listener {
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, SoundCategory.MASTER, 0.4f, 1.0f);
         }
 
-        private Sign currentSign() {
-            if (signLocation == null || !signLocation.isChunkLoaded()
-                    || !(signLocation.getBlock().getState() instanceof Sign sign)) return null;
-            return plugin.signs().read(sign).isPresent() ? sign : null;
+        /**
+         * The edited block as it is now: a configured sign, or any jukebox (a jukebox is
+         * configured by its first save). Null when the block is gone.
+         */
+        private TileState currentTarget() {
+            if (blockLocation == null || !blockLocation.isChunkLoaded()) return null;
+            var state = blockLocation.getBlock().getState();
+            if (mode == Mode.JUKEBOX) return state instanceof Jukebox jukebox ? jukebox : null;
+            return state instanceof Sign sign && plugin.signs().read(sign).isPresent() ? sign : null;
         }
 
         @Override public Inventory getInventory() { return inventory; }
@@ -569,5 +598,29 @@ public final class JukeboxGui implements Listener {
     private record FolderEntry(String path) implements BrowserEntry { }
     private record SongEntry(SongMetadata song) implements BrowserEntry { }
 
-    private enum Mode { SIGN, PERSONAL }
+    private enum Mode {
+        SIGN("Jukebox Sign", "sign", true),
+        JUKEBOX("Redstone Jukebox", "jukebox", true),
+        PERSONAL("Jukebox", null, false);
+
+        private final String title;
+        /** What the editor calls its block in messages. */
+        private final String noun;
+        /** True for the editors that configure a block instead of personal playback. */
+        private final boolean editsBlock;
+
+        Mode(String title, String noun, boolean editsBlock) {
+            this.title = title; this.noun = noun; this.editsBlock = editsBlock;
+        }
+    }
+
+    private static String name(Material material) {
+        String[] words = material.name().toLowerCase(Locale.ROOT).split("_");
+        StringBuilder result = new StringBuilder();
+        for (String word : words) {
+            if (!result.isEmpty()) result.append(' ');
+            result.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
+        }
+        return result.toString();
+    }
 }

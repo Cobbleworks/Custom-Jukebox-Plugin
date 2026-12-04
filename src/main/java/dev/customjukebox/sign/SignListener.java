@@ -9,6 +9,7 @@ import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.Sign;
+import org.bukkit.block.TileState;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -54,12 +55,11 @@ public final class SignListener implements Listener {
         }
         Sign sign = (Sign) event.getBlock().getState();
 
-        SignConfig previous = plugin.signs().read(sign).orElse(
-                new SignConfig("", plugin.settings().defaultVolume(), false, RedstoneMode.IGNORE));
+        SignConfig previous = plugin.signs().read(sign).orElse(plugin.signs().defaultConfig(sign));
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (!(event.getBlock().getState() instanceof Sign current)) return;
             plugin.signs().write(current, previous, true);
-            plugin.guis().openSign(event.getPlayer(), current);
+            plugin.guis().openBlock(event.getPlayer(), current);
         });
     }
 
@@ -79,13 +79,15 @@ public final class SignListener implements Listener {
             else Text.info(event.getPlayer(), plugin.signs().isPlaying(sign) ? "Now playing: " : "This jukebox plays: ", title);
             return;
         }
-        plugin.guis().openSign(event.getPlayer(), sign);
+        plugin.guis().openBlock(event.getPlayer(), sign);
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
-        if (event.getBlock().getState() instanceof Sign sign && plugin.signs().read(sign).isPresent()) {
-            plugin.signs().remove(sign.getLocation());
+        Material type = event.getBlock().getType();
+        if (type != Material.JUKEBOX && !Tag.ALL_SIGNS.isTagged(type)) return;
+        if (event.getBlock().getState() instanceof TileState state && plugin.signs().read(state).isPresent()) {
+            plugin.signs().remove(state.getLocation());
         }
     }
 
@@ -107,9 +109,9 @@ public final class SignListener implements Listener {
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (!event.getChunk().isLoaded()) return;
             for (var state : event.getChunk().getTileEntities()) {
-                if (state instanceof Sign sign && plugin.signs().read(sign).isPresent()) {
-                    plugin.signs().track(sign);
-                    plugin.signs().handlePower(sign);
+                if (state instanceof TileState tile && plugin.signs().read(tile).isPresent()) {
+                    plugin.signs().track(tile);
+                    plugin.signs().handlePower(tile);
                 }
             }
         });
@@ -132,26 +134,26 @@ public final class SignListener implements Listener {
     }
 
     /**
-     * Queues every registered sign that a power change at {@code source} could affect. Redstone
-     * changes are applied after their events fire, so the signs are evaluated on the next tick,
-     * once per tick no matter how many events touched them.
+     * Queues every configured sign or jukebox that a power change at {@code source} could affect.
+     * Redstone changes are applied after their events fire, so the blocks are evaluated on the next
+     * tick, once per tick no matter how many events touched them.
      */
     private void queueNear(Block source) {
         // A switch strongly powers the block it is attached to, which in turn powers its own
         // neighbours, so a source up to two blocks outside the trigger cube can power a block in it.
         int radius = plugin.settings().redstoneRadius() + 2;
-        List<Sign> nearby = plugin.signs().signsNear(source, radius);
+        List<TileState> nearby = plugin.signs().configuredNear(source, radius);
         if (nearby.isEmpty()) return;
         boolean schedule = pendingPower.isEmpty();
-        for (Sign sign : nearby) pendingPower.putIfAbsent(SignManager.BlockKey.of(sign.getLocation()), sign.getLocation());
+        for (TileState state : nearby) pendingPower.putIfAbsent(SignManager.BlockKey.of(state.getLocation()), state.getLocation());
         if (!schedule) return;
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             List<Location> locations = new ArrayList<>(pendingPower.values());
             pendingPower.clear();
             for (Location location : locations) {
-                if (location.isChunkLoaded() && location.getBlock().getState() instanceof Sign sign
-                        && plugin.signs().read(sign).isPresent()) {
-                    plugin.signs().handlePower(sign);
+                if (location.isChunkLoaded() && location.getBlock().getState() instanceof TileState state
+                        && plugin.signs().read(state).isPresent()) {
+                    plugin.signs().handlePower(state);
                 }
             }
         });

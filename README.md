@@ -17,6 +17,7 @@ Custom Jukebox indexes `.nbs` songs only when needed and presents them through a
 - **Folder-aware song browser:** Subdirectories become navigable folders in the in-game GUI
 - **Personal playback:** Play or stop a song without creating a world jukebox
 - **Jukebox signs:** Store the selected song, volume, looping, and redstone mode directly on a sign
+- **Redstone jukeboxes:** Sneak-right-click a jukebox to give it a song that plays when the jukebox is powered
 - **Three redstone modes:** Toggle, pulse, or ignore external redstone power
 - **Area redstone triggers:** Levers, buttons, plates, and dust near a sign trigger it, so one switch can drive several signs
 - **Now-playing controls:** Progress bar, pause/resume, queue, shuffle, loop, and per-player volume in the browser
@@ -49,6 +50,7 @@ Custom Jukebox indexes `.nbs` songs only when needed and presents them through a
 6. [How It Works](#how-it-works)
     - [Song Library](#song-library)
     - [Jukebox Signs](#jukebox-signs)
+    - [Redstone Jukeboxes](#redstone-jukeboxes)
     - [Redstone Modes](#redstone-modes)
     - [Custom Records](#custom-records)
 7. [Commands](#commands)
@@ -131,15 +133,23 @@ Write `[jukebox]` on the first line of a sign. The configuration screen opens af
 
 The sign stores its own configuration using Paper's persistent data container. `signs.yml` maintains a separate location index used by `/jukebox list-signs`.
 
+### **Redstone Jukeboxes**
+
+Sneak-right-click a jukebox with an empty main hand to open the same editor for the jukebox block: song, volume, looping, and redstone mode. A jukebox's redstone mode starts as `Toggle`, so after **Save & close** it plays its song whenever the jukebox is powered. Unlike signs, a jukebox reacts only to power that reaches the jukebox block itself, such as a lever or button on it, dust leading into it, or a repeater facing it; `redstone.trigger-radius` does not apply. Normal right-clicks still insert and eject records.
+
+A record in the jukebox has priority: inserting one stops the configured song, and redstone is ignored until the record is removed. Breaking the jukebox removes its configuration. This needs `customjukebox.jukebox.configure`; without it, sneak-right-clicks behave as in vanilla.
+
 ### **Redstone Modes**
 
 | Mode | Behavior |
 |------|----------|
-| `Toggle` | Starts playing when the sign becomes powered and stops when power is removed |
+| `Toggle` | Starts playing when the sign or jukebox becomes powered and stops when power is removed |
 | `Pulse` | Each rising redstone edge (power off → on) starts the song, or stops it if it is already playing |
 | `Ignore` | Ignores redstone and responds only through the GUI |
 
 A sign counts as powered when any block within `redstone.trigger-radius` blocks of it (a cube around the sign) is powered or is an active redstone component, such as a flipped lever, a pressed button or plate, or lit dust. With the default radius of `2`, a lever beside the sign, dust ending next to it, or a button on the far side of the wall it hangs on all work. Every sign in range of the same switch reacts, so one lever can start several signs. Set the radius to `0` to react only when the sign block itself is powered. Signs react to redstone events immediately and also re-check their power twice per second, so changes that fire no event nearby (pistons moving redstone blocks, long repeater chains) are still picked up.
+
+Because any powered block in the cube counts, an unrelated circuit nearby (another sign's lever, a redstone torch, a powered door or copper bulb, a daylight detector) keeps a sign powered: a `Toggle` sign then starts as soon as it is saved and does not react to its own lever. The redstone button in the editor shows whether the sign is powered right now and which block supplies the power. Move the other circuit away, lower `redstone.trigger-radius`, or use a redstone jukebox, which only reacts to its own block.
 
 ### **Custom Records**
 
@@ -156,7 +166,7 @@ Insert the record into an ordinary jukebox to play the bound NBS song at the con
 | `/jukebox stop` | Stop personal playback |
 | `/jukebox disc <player> <path or title>` | Create a persistent physical record for an indexed song |
 | `/jukebox reload` | Rescan the song library |
-| `/jukebox list-signs` | List registered jukebox signs with their song; click an entry to prepare a teleport command |
+| `/jukebox list-signs` | List jukebox signs and redstone jukeboxes with their song; click an entry to prepare a teleport command |
 
 ## **Permissions**
 
@@ -164,6 +174,7 @@ Insert the record into an ordinary jukebox to play the bound NBS song at the con
 |------------|-------------|---------|
 | `customjukebox.play` | Use personal playback | `true` |
 | `customjukebox.sign.place` | Create and configure jukebox signs | `op` |
+| `customjukebox.jukebox.configure` | Set the song a jukebox plays when powered | `op` |
 | `customjukebox.disc.create` | Create song-bound custom records | `op` |
 | `customjukebox.disc.use` | Insert and play custom records in jukebox blocks | `true` |
 | `customjukebox.admin` | Reload songs and list registered signs | `op` |

@@ -16,7 +16,8 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
-import org.bukkit.block.Sign;
+import org.bukkit.block.Jukebox;
+import org.bukkit.block.TileState;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
@@ -119,10 +120,10 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         if (!sender.hasPermission("customjukebox.admin")) return denied(sender);
         List<BlockKey> signs = plugin.signs().validateAndList();
         if (signs.isEmpty()) {
-            Text.info(sender, "No jukebox signs yet. Write [jukebox] on the first line of a sign.");
+            Text.info(sender, "No jukebox signs or redstone jukeboxes yet. Write [jukebox] on the first line of a sign.");
             return true;
         }
-        Text.info(sender, "Jukebox signs: ", String.valueOf(signs.size()));
+        Text.info(sender, "Jukebox signs and redstone jukeboxes: ", String.valueOf(signs.size()));
         for (BlockKey key : signs) sender.sendMessage(signLine(key));
         return true;
     }
@@ -131,16 +132,18 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         String coordinates = key.x() + " " + key.y() + " " + key.z();
         String song = null;
         boolean playing = false;
+        boolean jukebox = false;
         World world = Bukkit.getWorld(key.world());
         if (world != null && world.isChunkLoaded(key.x() >> 4, key.z() >> 4)
-                && world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof Sign sign) {
-            SignConfig config = plugin.signs().read(sign).orElse(null);
+                && world.getBlockAt(key.x(), key.y(), key.z()).getState() instanceof TileState state) {
+            SignConfig config = plugin.signs().read(state).orElse(null);
             if (config != null) {
                 song = plugin.library().find(config.songId()).map(SongMetadata::displayTitle).orElse("no song");
-                playing = plugin.signs().isPlaying(sign);
+                playing = plugin.signs().isPlaying(state);
+                jukebox = state instanceof Jukebox;
             }
         }
-        Component line = Component.text(" • ", NamedTextColor.DARK_GRAY)
+        Component line = Component.text(jukebox ? " ♫ " : " • ", NamedTextColor.DARK_GRAY)
                 .append(Component.text(key.world() + " " + coordinates, NamedTextColor.AQUA))
                 .append(Component.text(song == null ? "  (chunk not loaded)" : "  " + song,
                         song == null ? NamedTextColor.DARK_GRAY : NamedTextColor.GRAY));
@@ -164,10 +167,13 @@ public final class JukeboxCommand implements CommandExecutor, TabCompleter {
         }
         if (sender.hasPermission("customjukebox.admin")) {
             helpLine(sender, "/jukebox reload", "Rescan the songs folder");
-            helpLine(sender, "/jukebox list-signs", "Show all jukebox signs");
+            helpLine(sender, "/jukebox list-signs", "Show all jukebox signs and redstone jukeboxes");
         }
         if (sender.hasPermission("customjukebox.sign.place")) {
             Text.info(sender, "Write [jukebox] on a sign to create a world jukebox.");
+        }
+        if (sender.hasPermission("customjukebox.jukebox.configure")) {
+            Text.info(sender, "Sneak-right-click a jukebox with an empty hand to set its redstone song.");
         }
         return true;
     }
